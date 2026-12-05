@@ -1,0 +1,496 @@
+{
+  "description": "The entity schema file: entity types as data for a process without the application's classes (the server). Versioned JSON {\"v\": 1, \"types\": [...]}: each type has exactly type, valid_time, soft_delete (null, or {\"window_ms\": positive integer or null for the default}) and a non-empty list of parts; each part exactly store, kind (postgres, clickhouse, drevo, iceberg), table and a non-empty list of fields; each field name and type, optional ref (the target type) and vector (dimensions). Field types are a closed set per kind. Tables are [a-z][a-z0-9_]{0,62}; an Iceberg table is namespace.table. A field lives in one part; dat_* and (outside valid time) valid_from / valid_to are reserved; every part of a valid-time type ends with valid_from, valid_to. Store names are unique within a type, type names within the schema. cases: the file decodes to the types (described with soft_delete as a boolean, soft_delete_window_ms, and ref / vector always present, null when absent), and encoding them decodes back to the same. errors: files every decoder rejects.",
+  "kinds": {
+    "postgres": [
+      "text",
+      "boolean",
+      "bigint",
+      "double precision",
+      "numeric",
+      "timestamptz",
+      "date",
+      "uuid",
+      "bytea",
+      "jsonb"
+    ],
+    "clickhouse": [
+      "String",
+      "Bool",
+      "Int64",
+      "Float64",
+      "DateTime64(6, 'UTC')",
+      "Date32",
+      "UUID",
+      "json"
+    ],
+    "drevo": [
+      "native",
+      "uuid",
+      "json"
+    ],
+    "iceberg": [
+      "string",
+      "boolean",
+      "long",
+      "double",
+      "binary",
+      "timestamptz",
+      "date",
+      "id",
+      "json"
+    ]
+  },
+  "cases": [
+    {
+      "name": "every store kind and every field type, references, vectors, valid time and soft delete",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"crm.Customer\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"crm_customer\", \"fields\": [{\"name\": \"name\", \"type\": \"text\"}, {\"name\": \"joined\", \"type\": \"date\"}, {\"name\": \"balance\", \"type\": \"numeric\"}, {\"name\": \"photo\", \"type\": \"bytea\"}, {\"name\": \"extra\", \"type\": \"jsonb\"}]}, {\"store\": \"graph\", \"kind\": \"drevo\", \"table\": \"crm_customer\", \"fields\": [{\"name\": \"name_key\", \"type\": \"native\"}, {\"name\": \"manager\", \"type\": \"uuid\", \"ref\": \"crm.Manager\"}]}]}, {\"type\": \"crm.Order\", \"valid_time\": false, \"soft_delete\": {\"window_ms\": 7200000}, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"crm_order\", \"fields\": [{\"name\": \"customer\", \"type\": \"uuid\", \"ref\": \"crm.Customer\"}, {\"name\": \"total\", \"type\": \"double precision\"}, {\"name\": \"paid\", \"type\": \"boolean\"}, {\"name\": \"n\", \"type\": \"bigint\"}, {\"name\": \"at\", \"type\": \"timestamptz\"}]}, {\"store\": \"ch\", \"kind\": \"clickhouse\", \"table\": \"crm_order\", \"fields\": [{\"name\": \"placed\", \"type\": \"DateTime64(6, 'UTC')\"}, {\"name\": \"day\", \"type\": \"Date32\"}, {\"name\": \"lines\", \"type\": \"json\"}, {\"name\": \"s\", \"type\": \"String\"}, {\"name\": \"b\", \"type\": \"Bool\"}, {\"name\": \"i\", \"type\": \"Int64\"}, {\"name\": \"x\", \"type\": \"Float64\"}, {\"name\": \"u\", \"type\": \"UUID\"}]}, {\"store\": \"lake\", \"kind\": \"iceberg\", \"table\": \"dat.crm_order\", \"fields\": [{\"name\": \"raw\", \"type\": \"binary\"}, {\"name\": \"count\", \"type\": \"long\"}, {\"name\": \"who\", \"type\": \"id\"}, {\"name\": \"sv\", \"type\": \"string\"}, {\"name\": \"bv\", \"type\": \"boolean\"}, {\"name\": \"dv\", \"type\": \"double\"}, {\"name\": \"tv\", \"type\": \"timestamptz\"}, {\"name\": \"dd\", \"type\": \"date\"}, {\"name\": \"jv\", \"type\": \"json\"}]}]}, {\"type\": \"crm.Contract\", \"valid_time\": true, \"soft_delete\": {\"window_ms\": null}, \"parts\": [{\"store\": \"graph\", \"kind\": \"drevo\", \"table\": \"crm_contract\", \"fields\": [{\"name\": \"note\", \"type\": \"json\", \"vector\": 3}, {\"name\": \"valid_from\", \"type\": \"json\"}, {\"name\": \"valid_to\", \"type\": \"json\"}]}, {\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"crm_contract\", \"fields\": [{\"name\": \"plan\", \"type\": \"text\"}, {\"name\": \"valid_from\", \"type\": \"timestamptz\"}, {\"name\": \"valid_to\", \"type\": \"timestamptz\"}]}]}]}",
+      "types": [
+        {
+          "type": "crm.Customer",
+          "valid_time": false,
+          "soft_delete": false,
+          "soft_delete_window_ms": null,
+          "parts": [
+            {
+              "store": "pg",
+              "kind": "postgres",
+              "table": "crm_customer",
+              "fields": [
+                {
+                  "name": "name",
+                  "type": "text",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "joined",
+                  "type": "date",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "balance",
+                  "type": "numeric",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "photo",
+                  "type": "bytea",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "extra",
+                  "type": "jsonb",
+                  "ref": null,
+                  "vector": null
+                }
+              ]
+            },
+            {
+              "store": "graph",
+              "kind": "drevo",
+              "table": "crm_customer",
+              "fields": [
+                {
+                  "name": "name_key",
+                  "type": "native",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "manager",
+                  "type": "uuid",
+                  "ref": "crm.Manager",
+                  "vector": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "crm.Order",
+          "valid_time": false,
+          "soft_delete": true,
+          "soft_delete_window_ms": 7200000,
+          "parts": [
+            {
+              "store": "pg",
+              "kind": "postgres",
+              "table": "crm_order",
+              "fields": [
+                {
+                  "name": "customer",
+                  "type": "uuid",
+                  "ref": "crm.Customer",
+                  "vector": null
+                },
+                {
+                  "name": "total",
+                  "type": "double precision",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "paid",
+                  "type": "boolean",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "n",
+                  "type": "bigint",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "at",
+                  "type": "timestamptz",
+                  "ref": null,
+                  "vector": null
+                }
+              ]
+            },
+            {
+              "store": "ch",
+              "kind": "clickhouse",
+              "table": "crm_order",
+              "fields": [
+                {
+                  "name": "placed",
+                  "type": "DateTime64(6, 'UTC')",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "day",
+                  "type": "Date32",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "lines",
+                  "type": "json",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "s",
+                  "type": "String",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "b",
+                  "type": "Bool",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "i",
+                  "type": "Int64",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "x",
+                  "type": "Float64",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "u",
+                  "type": "UUID",
+                  "ref": null,
+                  "vector": null
+                }
+              ]
+            },
+            {
+              "store": "lake",
+              "kind": "iceberg",
+              "table": "dat.crm_order",
+              "fields": [
+                {
+                  "name": "raw",
+                  "type": "binary",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "count",
+                  "type": "long",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "who",
+                  "type": "id",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "sv",
+                  "type": "string",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "bv",
+                  "type": "boolean",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "dv",
+                  "type": "double",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "tv",
+                  "type": "timestamptz",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "dd",
+                  "type": "date",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "jv",
+                  "type": "json",
+                  "ref": null,
+                  "vector": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "crm.Contract",
+          "valid_time": true,
+          "soft_delete": true,
+          "soft_delete_window_ms": null,
+          "parts": [
+            {
+              "store": "graph",
+              "kind": "drevo",
+              "table": "crm_contract",
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "json",
+                  "ref": null,
+                  "vector": 3
+                },
+                {
+                  "name": "valid_from",
+                  "type": "json",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "valid_to",
+                  "type": "json",
+                  "ref": null,
+                  "vector": null
+                }
+              ]
+            },
+            {
+              "store": "pg",
+              "kind": "postgres",
+              "table": "crm_contract",
+              "fields": [
+                {
+                  "name": "plan",
+                  "type": "text",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "valid_from",
+                  "type": "timestamptz",
+                  "ref": null,
+                  "vector": null
+                },
+                {
+                  "name": "valid_to",
+                  "type": "timestamptz",
+                  "ref": null,
+                  "vector": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "name": "not JSON",
+      "schema": "{"
+    },
+    {
+      "name": "not an object",
+      "schema": "[]"
+    },
+    {
+      "name": "another version",
+      "schema": "{\"v\": 2, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a float version",
+      "schema": "{\"v\": 1.0, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "no types",
+      "schema": "{\"v\": 1}"
+    },
+    {
+      "name": "empty types",
+      "schema": "{\"v\": 1, \"types\": []}"
+    },
+    {
+      "name": "an unknown schema key",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}], \"stores\": {}}"
+    },
+    {
+      "name": "a type that is not an object",
+      "schema": "{\"v\": 1, \"types\": [\"t\"]}"
+    },
+    {
+      "name": "an unknown type key",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}], \"name\": \"t\"}]}"
+    },
+    {
+      "name": "an empty type name",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "valid_time not a boolean",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": 0, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "no soft_delete key",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "soft_delete as a boolean",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": true, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a zero soft-delete window",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": {\"window_ms\": 0}, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a float soft-delete window",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": {\"window_ms\": 1.5}, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "an unknown soft_delete key",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": {\"window_ms\": null, \"days\": 1}, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "no parts",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": []}]}"
+    },
+    {
+      "name": "two parts in one store",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}, {\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"u\", \"fields\": [{\"name\": \"y\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "an unknown store kind",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"mongo\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "an empty store name",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "an upper-case table",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"T\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a table starting with a digit",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"1t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a table with a quote",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\\\"; DROP TABLE x; --\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a table longer than 63",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a dotted table outside Iceberg",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"dat.t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "an Iceberg table without a namespace",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"iceberg\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"string\"}]}]}]}"
+    },
+    {
+      "name": "no fields",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": []}]}]}"
+    },
+    {
+      "name": "a field type of another kind",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"String\"}]}]}]}"
+    },
+    {
+      "name": "a field type outside the closed set",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text); DROP TABLE t; --\"}]}]}]}"
+    },
+    {
+      "name": "a service field name",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"dat_id\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "valid_from without valid time",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"valid_from\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "an empty field name",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a field twice in one part",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}, {\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "a field in two parts",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}, {\"store\": \"g\", \"kind\": \"drevo\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"native\"}]}]}]}"
+    },
+    {
+      "name": "a zero vector",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\", \"vector\": 0}]}]}]}"
+    },
+    {
+      "name": "an empty ref",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\", \"ref\": \"\"}]}]}]}"
+    },
+    {
+      "name": "an unknown field key",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\", \"nullable\": true}]}]}]}"
+    },
+    {
+      "name": "valid time without the period fields",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": true, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "valid time with the period not last",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": true, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"valid_from\", \"type\": \"timestamptz\"}, {\"name\": \"valid_to\", \"type\": \"timestamptz\"}, {\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    },
+    {
+      "name": "two types with one name",
+      "schema": "{\"v\": 1, \"types\": [{\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}, {\"type\": \"t\", \"valid_time\": false, \"soft_delete\": null, \"parts\": [{\"store\": \"pg\", \"kind\": \"postgres\", \"table\": \"t\", \"fields\": [{\"name\": \"x\", \"type\": \"text\"}]}]}]}"
+    }
+  ]
+}
