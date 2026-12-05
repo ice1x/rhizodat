@@ -27,6 +27,13 @@
   `rhizodat_unit_postgres_lock_part` / `rhizodat_unit_drevo_lock_part`; an
   aborted outcome carries `conflict`). **Behaviour change:** as in Python,
   updating an entity read before someone else's write now fails.
+- A Unit of Work as a document (server mode, step 2): `rhizodat.core.document`
+  turns entity writes (`add`, `update`, `save`, `delete`, `restore`) and native
+  statements (`execute`) into versioned JSON with tagged values, so a whole
+  transaction can travel in one request, and `apply(uow, document, types)` runs
+  one in a Unit of Work. The Rust core reads and writes the same format
+  (`rhizodat_core::document`); `conformance/unit_document.json` pins it for
+  both.
 
 ## 0.3.0 — entity repositories in Go
 

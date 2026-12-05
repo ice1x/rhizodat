@@ -23,6 +23,15 @@ from rhizodat.core.clock import (
     LogicalOverflowError,
 )
 from rhizodat.core.coordinator import gid_for, parse_gid
+from rhizodat.core.document import (
+    Delete,
+    DocumentError,
+    Execute,
+    Op,
+    Restore,
+    UnitDocument,
+    Write,
+)
 from rhizodat.core.dsn import DSNError, parse_dsn
 from rhizodat.core.identity import IdGenerator
 from rhizodat.core.journal import (
@@ -239,6 +248,7 @@ def test_every_vector_file_is_exercised() -> None:
         "staged_files.json",
         "crash_matrix.json",
         "migrations.json",
+        "unit_document.json",
     }
     assert {p.name for p in VECTORS.glob("*.json")} == used
 
@@ -332,6 +342,49 @@ def test_rows(case: dict[str, Any]) -> None:
 def test_rows_rejected(case: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="payload"):
         decode_batches(case["payload"].encode())
+
+
+# --- Unit of Work documents ----------------------------------------------------------
+
+DOCUMENTS = load("unit_document.json")
+
+
+def op_described(op: Op) -> dict[str, Any]:
+    match op:
+        case Write():
+            return {
+                "op": op.op,
+                "type": op.type_name,
+                "dat_id": str(op.dat_id),
+                "dat_version": op.dat_version,
+                "fields": {k: described(v) for k, v in op.fields.items()},
+            }
+        case Delete():
+            head = {"op": "delete", "type": op.type_name, "dat_id": str(op.dat_id)}
+            return head | {"dat_version": op.dat_version}
+        case Restore():
+            return {"op": "restore", "type": op.type_name, "dat_id": str(op.dat_id)}
+        case Execute():
+            params: Any = None
+            if isinstance(op.params, list):
+                params = {"positional": [described(v) for v in op.params]}
+            elif op.params is not None:
+                params = {"named": {k: described(v) for k, v in op.params.items()}}
+            return {"op": "execute", "store": op.store, "statement": op.statement, "params": params}
+
+
+@pytest.mark.parametrize("case", DOCUMENTS["cases"], ids=ids(DOCUMENTS["cases"]))
+def test_unit_documents(case: dict[str, Any]) -> None:
+    doc = UnitDocument.decode(case["document"].encode())
+    assert [op_described(op) for op in doc.ops] == case["ops"]
+    back = UnitDocument.decode(doc.encode())
+    assert [op_described(op) for op in back.ops] == case["ops"]
+
+
+@pytest.mark.parametrize("case", DOCUMENTS["errors"], ids=ids(DOCUMENTS["errors"]))
+def test_unit_documents_rejected(case: dict[str, Any]) -> None:
+    with pytest.raises(DocumentError):
+        UnitDocument.decode(case["document"].encode())
 
 
 # --- staged files ----------------------------------------------------------------------

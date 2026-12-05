@@ -1,0 +1,368 @@
+{
+  "description": "A Unit of Work as a document (server mode, model B): versioned JSON {\"v\": 1, \"ops\": [...]}, a non-empty list of operations, each an object named by \"op\" with exactly its keys. add: type, dat_id, fields. update / save: the same and optional dat_version (absent or null: unchecked). delete: type, dat_id, optional dat_version. restore: type, dat_id. execute: store, statement (may be empty), optional params (null, a list or an object). type and store are non-empty strings; dat_id is a hyphenated UUID (any case); dat_version is a 64-bit integer, exact past 2**53. Field values and parameters are tagged like rows.json. cases: the document decodes to the ops (values described like rows.json; dat_version always present, null when unchecked, except on restore; params described as null, {\"positional\": [...]} or {\"named\": {...}}), and encoding those ops decodes back to the same; byte-exact spelling is not required. errors: documents every decoder rejects.",
+  "cases": [
+    {
+      "name": "an add with every kind of value",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"add\",\"type\":\"crm.Order\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":{\"title\":\"Заказ №1\",\"n\":-42,\"big\":9007199254740993,\"ok\":true,\"none\":null,\"ratio\":0.5,\"customer\":{\"$\":\"uuid\",\"v\":\"01920000-0000-7000-8000-00000000000a\"},\"total\":{\"$\":\"decimal\",\"v\":\"12.3400\"},\"day\":{\"$\":\"date\",\"v\":\"2026-12-05\"},\"at\":{\"$\":\"datetime\",\"v\":\"2026-12-05T09:30:15.123456+00:00\"},\"raw\":{\"$\":\"bytes\",\"v\":\"AP8=\"},\"inf\":{\"$\":\"float\",\"v\":\"-inf\"},\"tags\":[\"a\",{\"$\":\"uuid\",\"v\":\"01920000-0000-7000-8000-00000000000a\"}],\"meta\":{\"$\":\"map\",\"v\":[[\"k\",1],[\"z\",null]]}}}]}",
+      "ops": [
+        {
+          "op": "add",
+          "type": "crm.Order",
+          "dat_id": "01920000-0000-7000-8000-000000000001",
+          "dat_version": null,
+          "fields": {
+            "title": {
+              "type": "str",
+              "value": "Заказ №1"
+            },
+            "n": {
+              "type": "int",
+              "value": -42
+            },
+            "big": {
+              "type": "int",
+              "value": 9007199254740993
+            },
+            "ok": {
+              "type": "bool",
+              "value": true
+            },
+            "none": {
+              "type": "null"
+            },
+            "ratio": {
+              "type": "float",
+              "value": "0.5"
+            },
+            "customer": {
+              "type": "uuid",
+              "value": "01920000-0000-7000-8000-00000000000a"
+            },
+            "total": {
+              "type": "decimal",
+              "value": "12.3400"
+            },
+            "day": {
+              "type": "date",
+              "value": "2026-12-05"
+            },
+            "at": {
+              "type": "datetime",
+              "value": "2026-12-05T09:30:15.123456+00:00"
+            },
+            "raw": {
+              "type": "bytes",
+              "value": "00ff"
+            },
+            "inf": {
+              "type": "float",
+              "value": "-inf"
+            },
+            "tags": {
+              "type": "list",
+              "value": [
+                {
+                  "type": "str",
+                  "value": "a"
+                },
+                {
+                  "type": "uuid",
+                  "value": "01920000-0000-7000-8000-00000000000a"
+                }
+              ]
+            },
+            "meta": {
+              "type": "map",
+              "value": [
+                [
+                  "k",
+                  {
+                    "type": "int",
+                    "value": 1
+                  }
+                ],
+                [
+                  "z",
+                  {
+                    "type": "null"
+                  }
+                ]
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an update carries the version it was read at, exactly past 2**53",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"update\",\"type\":\"crm.Customer\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":{\"name\":\"Ada\"},\"dat_version\":1152921504606846983}]}",
+      "ops": [
+        {
+          "op": "update",
+          "type": "crm.Customer",
+          "dat_id": "01920000-0000-7000-8000-000000000001",
+          "dat_version": 1152921504606846983,
+          "fields": {
+            "name": {
+              "type": "str",
+              "value": "Ada"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a save with a null version is unchecked, and no fields is allowed",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"save\",\"type\":\"crm.Customer\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":{},\"dat_version\":null}]}",
+      "ops": [
+        {
+          "op": "save",
+          "type": "crm.Customer",
+          "dat_id": "01920000-0000-7000-8000-000000000001",
+          "dat_version": null,
+          "fields": {}
+        }
+      ]
+    },
+    {
+      "name": "deletes with and without an expected version, and a restore",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"delete\",\"type\":\"crm.Order\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"dat_version\":7},{\"op\":\"delete\",\"type\":\"crm.Order\",\"dat_id\":\"01920000-0000-7000-8000-00000000000a\"},{\"op\":\"restore\",\"type\":\"crm.Order\",\"dat_id\":\"01920000-0000-7000-8000-00000000000a\"}]}",
+      "ops": [
+        {
+          "op": "delete",
+          "type": "crm.Order",
+          "dat_id": "01920000-0000-7000-8000-000000000001",
+          "dat_version": 7
+        },
+        {
+          "op": "delete",
+          "type": "crm.Order",
+          "dat_id": "01920000-0000-7000-8000-00000000000a",
+          "dat_version": null
+        },
+        {
+          "op": "restore",
+          "type": "crm.Order",
+          "dat_id": "01920000-0000-7000-8000-00000000000a"
+        }
+      ]
+    },
+    {
+      "name": "statements: positional, named and no parameters, in order with entity writes",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"execute\",\"store\":\"pg\",\"statement\":\"UPDATE t SET n = n + $1 WHERE id = $2\",\"params\":[1,{\"$\":\"uuid\",\"v\":\"01920000-0000-7000-8000-000000000001\"}]},{\"op\":\"add\",\"type\":\"crm.Customer\",\"dat_id\":\"01920000-0000-7000-8000-00000000000a\",\"fields\":{\"name\":\"Bo\"}},{\"op\":\"execute\",\"store\":\"ch\",\"statement\":\"SELECT {d:Date}\",\"params\":{\"d\":{\"$\":\"date\",\"v\":\"2026-01-31\"}}},{\"op\":\"execute\",\"store\":\"graph\",\"statement\":\"MATCH (n) RETURN n\",\"params\":null},{\"op\":\"execute\",\"store\":\"graph\",\"statement\":\"\"}]}",
+      "ops": [
+        {
+          "op": "execute",
+          "store": "pg",
+          "statement": "UPDATE t SET n = n + $1 WHERE id = $2",
+          "params": {
+            "positional": [
+              {
+                "type": "int",
+                "value": 1
+              },
+              {
+                "type": "uuid",
+                "value": "01920000-0000-7000-8000-000000000001"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "type": "crm.Customer",
+          "dat_id": "01920000-0000-7000-8000-00000000000a",
+          "dat_version": null,
+          "fields": {
+            "name": {
+              "type": "str",
+              "value": "Bo"
+            }
+          }
+        },
+        {
+          "op": "execute",
+          "store": "ch",
+          "statement": "SELECT {d:Date}",
+          "params": {
+            "named": {
+              "d": {
+                "type": "date",
+                "value": "2026-01-31"
+              }
+            }
+          }
+        },
+        {
+          "op": "execute",
+          "store": "graph",
+          "statement": "MATCH (n) RETURN n",
+          "params": null
+        },
+        {
+          "op": "execute",
+          "store": "graph",
+          "statement": "",
+          "params": null
+        }
+      ]
+    },
+    {
+      "name": "an upper-case dat_id is the same UUID",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"crm.Order\",\"dat_id\":\"01920000-0000-7000-8000-00000000000A\"}]}",
+      "ops": [
+        {
+          "op": "restore",
+          "type": "crm.Order",
+          "dat_id": "01920000-0000-7000-8000-00000000000a"
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "name": "not JSON",
+      "document": "{"
+    },
+    {
+      "name": "not an object",
+      "document": "[]"
+    },
+    {
+      "name": "another version",
+      "document": "{\"v\":2,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "a float document version",
+      "document": "{\"v\":1.0,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "a document version as text",
+      "document": "{\"v\":\"1\",\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "no version",
+      "document": "{\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "no ops",
+      "document": "{\"v\":1}"
+    },
+    {
+      "name": "empty ops",
+      "document": "{\"v\":1,\"ops\":[]}"
+    },
+    {
+      "name": "ops not a list",
+      "document": "{\"v\":1,\"ops\":{}}"
+    },
+    {
+      "name": "an unknown document key",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}],\"retry\":3}"
+    },
+    {
+      "name": "an op that is not an object",
+      "document": "{\"v\":1,\"ops\":[\"add\"]}"
+    },
+    {
+      "name": "an unknown op",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"drop\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "no op name",
+      "document": "{\"v\":1,\"ops\":[{\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "an unknown op key",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"extra\":1}]}"
+    },
+    {
+      "name": "an add without fields",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"add\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "an add with a version",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"add\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":{},\"dat_version\":1}]}"
+    },
+    {
+      "name": "a restore with a version",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"dat_version\":1}]}"
+    },
+    {
+      "name": "an empty type",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "a type that is not text",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":1,\"dat_id\":\"01920000-0000-7000-8000-000000000001\"}]}"
+    },
+    {
+      "name": "a dat_id that is not a UUID",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"nope\"}]}"
+    },
+    {
+      "name": "a dat_id without hyphens",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"01920000000070008000000000000001\"}]}"
+    },
+    {
+      "name": "a braced dat_id",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":\"{01920000-0000-7000-8000-0000000000}\"}]}"
+    },
+    {
+      "name": "a tagged dat_id",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"restore\",\"type\":\"t\",\"dat_id\":{\"$\":\"uuid\",\"v\":\"01920000-0000-7000-8000-000000000001\"}}]}"
+    },
+    {
+      "name": "a boolean version",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"delete\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"dat_version\":true}]}"
+    },
+    {
+      "name": "a float version",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"delete\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"dat_version\":1.0}]}"
+    },
+    {
+      "name": "a version as text",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"delete\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"dat_version\":\"1\"}]}"
+    },
+    {
+      "name": "a version past 64 bits",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"delete\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"dat_version\":9223372036854775808}]}"
+    },
+    {
+      "name": "fields not an object",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"update\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":[]}]}"
+    },
+    {
+      "name": "a plain object as a value",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"update\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":{\"x\":{\"a\":1}}}]}"
+    },
+    {
+      "name": "an unknown tag",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"update\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":{\"x\":{\"$\":\"money\",\"v\":\"1\"}}}]}"
+    },
+    {
+      "name": "a bad date",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"update\",\"type\":\"t\",\"dat_id\":\"01920000-0000-7000-8000-000000000001\",\"fields\":{\"x\":{\"$\":\"date\",\"v\":\"05.12.2026\"}}}]}"
+    },
+    {
+      "name": "a statement that is not text",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"execute\",\"store\":\"pg\",\"statement\":1}]}"
+    },
+    {
+      "name": "a statement without a store",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"execute\",\"statement\":\"SELECT 1\"}]}"
+    },
+    {
+      "name": "an empty store",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"execute\",\"store\":\"\",\"statement\":\"SELECT 1\"}]}"
+    },
+    {
+      "name": "params as text",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"execute\",\"store\":\"pg\",\"statement\":\"x\",\"params\":\"y\"}]}"
+    },
+    {
+      "name": "a plain object among positional params",
+      "document": "{\"v\":1,\"ops\":[{\"op\":\"execute\",\"store\":\"pg\",\"statement\":\"x\",\"params\":[{\"a\":1}]}]}"
+    }
+  ]
+}
