@@ -34,6 +34,12 @@
   one in a Unit of Work. The Rust core reads and writes the same format
   (`rhizodat_core::document`); `conformance/unit_document.json` pins it for
   both.
+- The entity schema file (server mode, step 3, decided: the server reads entity
+  types from a file): `rhizodat schema MODULE[:CLASS] --store NAME=KIND`
+  writes it from `@entity` types, with each field typed by the store adapter's
+  own rules; `rhizodat.core.schema` and `rhizodat_core::schema` read and write
+  it, and `conformance/entity_schema.json` pins it (closed field types per
+  store kind, table names, references, vectors, valid time, soft delete).
 
 ## 0.3.0 — entity repositories in Go
 

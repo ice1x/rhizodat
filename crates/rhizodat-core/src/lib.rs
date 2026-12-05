@@ -19,6 +19,7 @@ pub mod migrations;
 pub mod recovery;
 pub mod retry;
 pub mod rows;
+pub mod schema;
 pub mod staged;
 pub mod store;
 pub mod timer;
