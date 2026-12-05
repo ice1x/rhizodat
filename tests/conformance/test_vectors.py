@@ -42,6 +42,7 @@ from rhizodat.core.journal import (
     encode_branches,
 )
 from rhizodat.core.rows import Batch, decode_batches, encode_batches
+from rhizodat.core.schema import KINDS, EntitySchema, SchemaError, SchemaType
 from rhizodat.core.staged import StagedTable, decode_staged, encode_staged
 from rhizodat.migrations import MigrationFormatError, canonical, parse_migration
 
@@ -249,6 +250,7 @@ def test_every_vector_file_is_exercised() -> None:
         "crash_matrix.json",
         "migrations.json",
         "unit_document.json",
+        "entity_schema.json",
     }
     assert {p.name for p in VECTORS.glob("*.json")} == used
 
@@ -385,6 +387,52 @@ def test_unit_documents(case: dict[str, Any]) -> None:
 def test_unit_documents_rejected(case: dict[str, Any]) -> None:
     with pytest.raises(DocumentError):
         UnitDocument.decode(case["document"].encode())
+
+
+# --- entity schema files --------------------------------------------------------------
+
+SCHEMAS = load("entity_schema.json")
+
+
+def type_described(t: SchemaType) -> dict[str, Any]:
+    return {
+        "type": t.type_name,
+        "valid_time": t.valid_time,
+        "soft_delete": t.soft_delete,
+        "soft_delete_window_ms": t.soft_delete_window_ms,
+        "parts": [
+            {
+                "store": p.store,
+                "kind": p.kind,
+                "table": p.table,
+                "fields": [
+                    {"name": f.name, "type": f.type, "ref": f.ref, "vector": f.vector}
+                    for f in p.fields
+                ],
+            }
+            for p in t.parts
+        ],
+    }
+
+
+def test_schema_kinds() -> None:
+    assert {k: sorted(v) for k, v in KINDS.items()} == {
+        k: sorted(v) for k, v in SCHEMAS["kinds"].items()
+    }
+
+
+@pytest.mark.parametrize("case", SCHEMAS["cases"], ids=ids(SCHEMAS["cases"]))
+def test_entity_schemas(case: dict[str, Any]) -> None:
+    schema = EntitySchema.decode(case["schema"].encode())
+    assert [type_described(t) for t in schema.types] == case["types"]
+    back = EntitySchema.decode(schema.encode())
+    assert [type_described(t) for t in back.types] == case["types"]
+
+
+@pytest.mark.parametrize("case", SCHEMAS["errors"], ids=ids(SCHEMAS["errors"]))
+def test_entity_schemas_rejected(case: dict[str, Any]) -> None:
+    with pytest.raises(SchemaError):
+        EntitySchema.decode(case["schema"].encode())
 
 
 # --- staged files ----------------------------------------------------------------------
