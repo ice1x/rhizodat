@@ -16,6 +16,7 @@ use fakes::{Fault, FaultyJournal, Wall, World, block, run};
 use rhizodat_core::adapter::Registry;
 use rhizodat_core::clock::{ClockError, HlcTimestamp, HybridLogicalClock};
 use rhizodat_core::coordinator::{Coordinator, Outcome};
+use rhizodat_core::document::{Op, Params, UnitDocument, WriteKind};
 use rhizodat_core::dsn::{Dsn, DsnError};
 use rhizodat_core::gid::{gid_for, parse_gid};
 use rhizodat_core::identity::{IdError, IdGenerator};
@@ -78,6 +79,7 @@ fn every_vector_file_is_exercised() {
         "staged_files.json",
         "crash_matrix.json",
         "migrations.json",
+        "unit_document.json",
     ]
     .into();
     let present: BTreeSet<String> = std::fs::read_dir(vectors())
@@ -480,6 +482,177 @@ fn rows() {
     for case in doc["errors"].as_array().unwrap() {
         let err = decode_batches(text(&case["payload"]).as_bytes()).expect_err(text(&case["name"]));
         assert!(err.to_string().contains("payload"), "{err}");
+    }
+}
+
+// --- Unit of Work documents ----------------------------------------------------------
+
+fn sorted_values(d: &Value) -> Vec<(String, RowValue)> {
+    let mut pairs: Vec<(String, RowValue)> = d
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), row_value(v)))
+        .collect();
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    pairs
+}
+
+fn version(d: &Value) -> Option<i64> {
+    d["dat_version"].as_i64()
+}
+
+fn described_op(d: &Value) -> Op {
+    let id = || Uuid::parse_str(text(&d["dat_id"])).unwrap();
+    let type_name = || text(&d["type"]).to_owned();
+    match text(&d["op"]) {
+        "delete" => Op::Delete {
+            type_name: type_name(),
+            dat_id: id(),
+            dat_version: version(d),
+        },
+        "restore" => Op::Restore {
+            type_name: type_name(),
+            dat_id: id(),
+        },
+        "execute" => Op::Execute {
+            store: text(&d["store"]).to_owned(),
+            statement: text(&d["statement"]).to_owned(),
+            params: match &d["params"] {
+                Value::Null => Params::None,
+                p if p.get("positional").is_some() => Params::Positional(
+                    p["positional"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(row_value)
+                        .collect(),
+                ),
+                p => Params::Named(sorted_values(&p["named"])),
+            },
+        },
+        kind => Op::Write {
+            kind: match kind {
+                "add" => WriteKind::Add,
+                "update" => WriteKind::Update,
+                "save" => WriteKind::Save,
+                other => panic!("unknown op {other}"),
+            },
+            type_name: type_name(),
+            dat_id: id(),
+            fields: sorted_values(&d["fields"]),
+            dat_version: version(d),
+        },
+    }
+}
+
+/// Field and named-parameter order is not part of the format.
+fn normalized(op: &Op) -> Op {
+    let sort = |pairs: &Vec<(String, RowValue)>| {
+        let mut pairs = pairs.clone();
+        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+        pairs
+    };
+    match op {
+        Op::Write {
+            kind,
+            type_name,
+            dat_id,
+            fields,
+            dat_version,
+        } => Op::Write {
+            kind: *kind,
+            type_name: type_name.clone(),
+            dat_id: *dat_id,
+            fields: sort(fields),
+            dat_version: *dat_version,
+        },
+        Op::Execute {
+            store,
+            statement,
+            params: Params::Named(v),
+        } => Op::Execute {
+            store: store.clone(),
+            statement: statement.clone(),
+            params: Params::Named(sort(v)),
+        },
+        other => other.clone(),
+    }
+}
+
+fn same_values(a: &[(String, RowValue)], b: &[(String, RowValue)]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((ka, x), (kb, y))| ka == kb && same(x, y))
+}
+
+fn same_op(a: &Op, b: &Op) -> bool {
+    match (normalized(a), normalized(b)) {
+        (
+            Op::Write {
+                kind: ka,
+                type_name: ta,
+                dat_id: ia,
+                fields: fa,
+                dat_version: va,
+            },
+            Op::Write {
+                kind: kb,
+                type_name: tb,
+                dat_id: ib,
+                fields: fb,
+                dat_version: vb,
+            },
+        ) => ka == kb && ta == tb && ia == ib && va == vb && same_values(&fa, &fb),
+        (
+            Op::Execute {
+                store: sa,
+                statement: qa,
+                params: pa,
+            },
+            Op::Execute {
+                store: sb,
+                statement: qb,
+                params: pb,
+            },
+        ) => {
+            sa == sb
+                && qa == qb
+                && match (&pa, &pb) {
+                    (Params::Positional(x), Params::Positional(y)) => {
+                        x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b))
+                    }
+                    (Params::Named(x), Params::Named(y)) => same_values(x, y),
+                    _ => pa == pb,
+                }
+        }
+        (a, b) => a == b,
+    }
+}
+
+#[test]
+fn unit_documents() {
+    let doc = load("unit_document.json");
+    for case in doc["cases"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        let want: Vec<Op> = case["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(described_op)
+            .collect();
+        let got = UnitDocument::decode(text(&case["document"]).as_bytes())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let same_ops = |ops: &[Op]| {
+            ops.len() == want.len() && ops.iter().zip(&want).all(|(a, b)| same_op(a, b))
+        };
+        assert!(same_ops(&got.ops), "{name}: decoded {got:?}");
+        let back = UnitDocument::decode(&got.encode()).unwrap();
+        assert!(same_ops(&back.ops), "{name}: round trip {back:?}");
+    }
+    for case in doc["errors"].as_array().unwrap() {
+        UnitDocument::decode(text(&case["document"]).as_bytes()).expect_err(text(&case["name"]));
     }
 }
 
