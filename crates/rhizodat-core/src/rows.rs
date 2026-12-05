@@ -90,7 +90,7 @@ fn tag(name: &str, value: Json) -> Json {
     Json::Object(object)
 }
 
-fn encode(value: &RowValue) -> Json {
+pub(crate) fn encode(value: &RowValue) -> Json {
     match value {
         RowValue::Null => Json::Null,
         RowValue::Bool(v) => Json::Bool(*v),
@@ -226,7 +226,7 @@ fn decode_tagged(object: &Map<String, Json>) -> Result<RowValue, RowsError> {
     })
 }
 
-fn decode(value: &Json) -> Result<RowValue, RowsError> {
+pub(crate) fn decode(value: &Json) -> Result<RowValue, RowsError> {
     Ok(match value {
         Json::Null => RowValue::Null,
         Json::Bool(v) => RowValue::Bool(*v),

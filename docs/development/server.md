@@ -93,7 +93,9 @@ and answers with the outcome.
    Python reference, then Rust and Go).
 2. A Unit of Work as data: a serialisable list of operations, in the C ABI's
    tagged-JSON value format (already the journal's row format), so a request is
-   one document. Conformance vectors for it.
+   one document. Conformance vectors for it. **Done:** `rhizodat.core.document`
+   (Python reference, with `apply`) and `rhizodat_core::document` (Rust),
+   pinned by `conformance/unit_document.json`; the format is described below.
 3. `rhizodat-server` in Rust: one endpoint that runs such a document through the
    coordinator over HTTP/JSON, recovery as a background task, health and
    metrics.
@@ -144,3 +146,31 @@ and resends.
    `dat_version`, and `update` / `delete` check it), in-process and over the
    server alike.
 3. Transport: **HTTP/JSON**.
+
+## The Unit of Work document
+
+```json
+{"v": 1, "ops": [
+  {"op": "add", "type": "crm.Customer",
+   "dat_id": "01920000-0000-7000-8000-000000000001",
+   "fields": {"name": "Ada", "joined": {"$": "date", "v": "2026-12-05"}}},
+  {"op": "update", "type": "crm.Order", "dat_id": "...", "fields": {...},
+   "dat_version": 1152921504606846983},
+  {"op": "delete", "type": "crm.Order", "dat_id": "...", "dat_version": 7},
+  {"op": "restore", "type": "crm.Order", "dat_id": "..."},
+  {"op": "execute", "store": "pg", "statement": "UPDATE ... $1", "params": [1]}
+]}
+```
+
+- `ops` is a non-empty list, run in order in one Unit of Work; each op has
+  exactly its keys, so a typo is an error, not an ignored key.
+- `dat_version` (on `update`, `save`, `delete`) is the precondition: absent or
+  `null` writes unchecked. It is the HLC value and passes 2**53, so a client
+  in a language whose numbers are doubles must keep it as a 64-bit integer.
+- Field values and parameters use the row payloads' tags (`uuid`, `decimal`,
+  `bytes`, `date`, `datetime`, non-finite `float`, `map`). A reference field
+  carries the target's `dat_id`; a type with valid time has `valid_from` /
+  `valid_to` among its fields.
+- Running a document needs the entity types by name: in Python
+  `apply(uow, document, types)`, which raises `DocumentError` for an unknown
+  type or field and lets repository errors (`VersionConflict`, ...) through.

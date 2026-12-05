@@ -10,6 +10,7 @@
 pub mod adapter;
 pub mod clock;
 pub mod coordinator;
+pub mod document;
 pub mod dsn;
 pub mod gid;
 pub mod identity;
