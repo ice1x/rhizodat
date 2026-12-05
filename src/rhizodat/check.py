@@ -386,6 +386,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     check.add_argument("adapter", help="module:ATTR (e.g. rhizodat_mysql:ADAPTER) or a kind")
     check.add_argument("--dsn", help="open a store at this DSN and check it (nothing is written)")
     check.add_argument("--json", action="store_true", help="print the report as JSON")
+    from rhizodat.core import schema_cli
     from rhizodat.embed import cli as embed_cli
     from rhizodat.ingest import cli as import_cli
     from rhizodat.ingest import relate_cli
@@ -395,7 +396,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     import_cli.add_parser(commands)
     relate_cli.add_parser(commands)
     embed_cli.add_parsers(commands)
+    schema_cli.add_parser(commands)
     args = parser.parse_args(argv)
+    if args.command == "schema":
+        return schema_cli.run(args)
     if args.command == "migrate":
         return migrate_cli.run(args)
     if args.command == "import":

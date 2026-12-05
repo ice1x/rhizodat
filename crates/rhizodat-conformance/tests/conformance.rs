@@ -28,6 +28,7 @@ use rhizodat_core::migrations::{canonical, parse_migration};
 use rhizodat_core::recovery::Recovery;
 use rhizodat_core::retry::Retry;
 use rhizodat_core::rows::{Batch, RowValue, decode_batches, encode_batches};
+use rhizodat_core::schema::{EntitySchema, SchemaType, StoreKind};
 use rhizodat_core::staged::{StagedTable, decode_staged, encode_staged};
 use rhizodat_core::timer::NoWait;
 use rhizodat_postgres::postgres_schema;
@@ -80,6 +81,7 @@ fn every_vector_file_is_exercised() {
         "crash_matrix.json",
         "migrations.json",
         "unit_document.json",
+        "entity_schema.json",
     ]
     .into();
     let present: BTreeSet<String> = std::fs::read_dir(vectors())
@@ -653,6 +655,63 @@ fn unit_documents() {
     }
     for case in doc["errors"].as_array().unwrap() {
         UnitDocument::decode(text(&case["document"]).as_bytes()).expect_err(text(&case["name"]));
+    }
+}
+
+// --- entity schema files --------------------------------------------------------------
+
+fn type_described(t: &SchemaType) -> Value {
+    let parts: Vec<Value> = t
+        .parts
+        .iter()
+        .map(|p| {
+            let fields: Vec<Value> = p
+                .fields
+                .iter()
+                .map(|f| json!({"name": f.name, "type": f.field_type, "ref": f.ref_type, "vector": f.vector}))
+                .collect();
+            json!({"store": p.store, "kind": p.kind.name(), "table": p.table, "fields": fields})
+        })
+        .collect();
+    json!({
+        "type": t.type_name,
+        "valid_time": t.valid_time,
+        "soft_delete": t.soft_delete,
+        "soft_delete_window_ms": t.soft_delete_window_ms,
+        "parts": parts,
+    })
+}
+
+#[test]
+fn entity_schemas() {
+    let doc = load("entity_schema.json");
+    for kind in StoreKind::ALL {
+        let mut want: Vec<&str> = doc["kinds"][kind.name()]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(text)
+            .collect();
+        let mut got = kind.field_types().to_vec();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want, "{}", kind.name());
+    }
+    assert_eq!(
+        doc["kinds"].as_object().unwrap().len(),
+        StoreKind::ALL.len()
+    );
+    for case in doc["cases"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        let schema = EntitySchema::decode(text(&case["schema"]).as_bytes())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let got: Vec<Value> = schema.types.iter().map(type_described).collect();
+        assert_eq!(Value::from(got), case["types"], "{name}");
+        let back = EntitySchema::decode(&schema.encode()).unwrap();
+        assert_eq!(back, schema, "{name}: round trip");
+    }
+    for case in doc["errors"].as_array().unwrap() {
+        EntitySchema::decode(text(&case["schema"]).as_bytes()).expect_err(text(&case["name"]));
     }
 }
 

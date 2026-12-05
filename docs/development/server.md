@@ -98,7 +98,8 @@ and answers with the outcome.
    pinned by `conformance/unit_document.json`; the format is described below.
 3. `rhizodat-server` in Rust: one endpoint that runs such a document through the
    coordinator over HTTP/JSON, recovery as a background task, health and
-   metrics.
+   metrics. The server knows the entity types from an **entity schema file**
+   (decided 2026-12-05, below), not from the application's classes.
 4. A client in Python and Go that builds the document from repositories and
    retries on conflict.
 
@@ -174,3 +175,24 @@ and resends.
 - Running a document needs the entity types by name: in Python
   `apply(uow, document, types)`, which raises `DocumentError` for an unknown
   type or field and lets repository errors (`VersionConflict`, ...) through.
+
+## The entity schema file
+
+Decided 2026-12-05: the server reads the entity types from a file, so it runs
+without Python and trusts no type description from a client. The file is
+generated from the application's `@entity` types:
+
+```sh
+rhizodat schema myapp.models --store pg=postgres --store graph=drevo \
+    --store events=clickhouse --store lake=iceberg -o schema.json
+```
+
+`MODULE` takes every `@entity` of the module, `MODULE:CLASS` one type;
+`--store NAME=KIND` names each store's kind. Each field's type comes from the
+store adapter's own rules (the ones the native facade hands to the core), so
+the server, the Python facades and Go all store an entity the same way. Field
+types are a closed set per kind, since the server puts them into DDL; table
+names are `[a-z][a-z0-9_]{0,62}`. The format (`rhizodat.core.schema` in
+Python, `rhizodat_core::schema` in Rust) is pinned by
+`conformance/entity_schema.json`. Regenerate the file when a type changes,
+together with its migration.
