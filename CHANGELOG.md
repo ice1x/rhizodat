@@ -40,6 +40,15 @@
   own rules; `rhizodat.core.schema` and `rhizodat_core::schema` read and write
   it, and `conformance/entity_schema.json` pins it (closed field types per
   store kind, table names, references, vectors, valid time, soft delete).
+- Entity documents in Rust (server mode, step 3): `rhizodat_units::entities`
+  runs a Unit of Work document's entity operations (`add`, `update`, `save`,
+  `delete`, `restore`) over the stores the entity schema file names, as one
+  meta-transaction retried while it aborts retryably: the Python reference's
+  repository rules (exists, not found, soft delete with its window, valid
+  time, vectors) and the version precondition with the PostgreSQL and drevo
+  locks, so two writers of one version cannot both win. `Entities::get` reads
+  an entity's latest version (known at a moment). Native `execute` statements
+  are not run by it yet.
 
 ## 0.3.0 — entity repositories in Go
 

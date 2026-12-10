@@ -100,6 +100,8 @@ and answers with the outcome.
    coordinator over HTTP/JSON, recovery as a background task, health and
    metrics. The server knows the entity types from an **entity schema file**
    (decided 2026-12-05, below), not from the application's classes.
+   **Done so far:** the schema file, and `rhizodat_units::entities`, the
+   repository logic over it (below); next the HTTP server around it.
 4. A client in Python and Go that builds the document from repositories and
    retries on conflict.
 
@@ -196,3 +198,31 @@ names are `[a-z][a-z0-9_]{0,62}`. The format (`rhizodat.core.schema` in
 Python, `rhizodat_core::schema` in Rust) is pinned by
 `conformance/entity_schema.json`. Regenerate the file when a type changes,
 together with its migration.
+
+## Entity documents in Rust
+
+`rhizodat_units::entities::Entities` is the server's repository: built from
+an `EntitySchema` and the stores it names (`PartStore`: PostgreSQL,
+ClickHouse, drevo, Iceberg; each part's store must exist and be of the
+schema's kind), it runs a `UnitDocument` as one meta-transaction:
+
+- each operation reads what it needs (committed versions, and the document's
+  own earlier writes), then buffers its parts; the rules are the Python
+  reference's: `add` of an entity with versions is `Exists`, `update` /
+  `delete` of one with no live version `NotFound`, `save` over a soft delete
+  `Exists`, `restore` only of a soft delete within its window
+  (`soft_delete.window_ms`, else the runner's default, 30 days);
+- a `dat_version` locks the entity in PostgreSQL and drevo and is compared at
+  once; the core compares again under the lock at stage, so of two writers of
+  one version one commits and the other gets `Conflict` (tested with four
+  concurrent writers). `Conflict` is not retried; other retryable aborts run
+  the document again, up to `Options::attempts`;
+- a field the type does not have is `Invalid`; a field left out is null (an
+  in-process `@entity` would refuse a missing required field); a vector must
+  have its dimensions; `valid_from` / `valid_to` must carry an offset and be
+  in order;
+- `execute` (native statements) is refused for now.
+
+`Entities::get(type, dat_id, known_at)` reads the latest version, with the
+parts of one meta-transaction (read again at an older time while stores are
+still finishing one).
