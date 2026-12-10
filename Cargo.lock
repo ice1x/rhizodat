@@ -3950,11 +3950,13 @@ name = "rhizodat-units"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "rhizodat-clickhouse",
  "rhizodat-core",
  "rhizodat-drevo",
  "rhizodat-iceberg",
  "rhizodat-postgres",
+ "serde_json",
  "tokio",
  "tokio-postgres",
  "uuid",
