@@ -11,6 +11,8 @@
 //! [`commit`] runs a unit of work made only of native stores; a binding that
 //! mixes in branches of its own (the Python one) drives the coordinator itself.
 
+pub mod entities;
+
 use std::error::Error;
 use std::sync::Arc;
 
