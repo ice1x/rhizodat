@@ -31,7 +31,7 @@ use rhizodat_core::identity::IdGenerator;
 use rhizodat_core::journal::Journal;
 use rhizodat_core::rows::RowValue;
 use rhizodat_core::schema::{EntitySchema, SchemaType, StoreKind};
-use rhizodat_core::store::{BoxError, VersionConflict};
+use rhizodat_core::store::{BoxError, Participant, Participants, VersionConflict};
 use rhizodat_drevo::DrevoStore;
 use rhizodat_drevo::parts::{DrevoPartSpec, DrevoParts, FieldKind as DrevoKind};
 use rhizodat_iceberg::IcebergBatches;
@@ -682,6 +682,34 @@ impl Entities {
         }
     }
 
+    /// The participant of every store, by name: what recovery finishes or
+    /// aborts a meta-transaction's branches through.
+    #[must_use]
+    pub fn participants(&self) -> Participants {
+        self.stores
+            .iter()
+            .map(|(name, store)| -> (String, Arc<dyn Participant>) {
+                let participant: Arc<dyn Participant> = match store {
+                    PartStore::Postgres(s) => s.participant(),
+                    PartStore::ClickHouse(s) => s.participant(),
+                    PartStore::Drevo(s) => s.participant(),
+                    PartStore::Iceberg { dsn, name } => IcebergPending {
+                        lake: IcebergLake::new(dsn.clone(), name.clone()),
+                        batches: IcebergBatches::new(),
+                        parts: IcebergParts::new(),
+                    }
+                    .participant(),
+                };
+                (name.clone(), participant)
+            })
+            .collect()
+    }
+
+    /// The names of the stores.
+    pub fn store_names(&self) -> impl Iterator<Item = &str> {
+        self.stores.keys().map(String::as_str)
+    }
+
     fn now(&self) -> Result<i64, EntityError> {
         self.clock
             .now()
@@ -1266,6 +1294,8 @@ mod tests {
         assert_eq!(e.type_of("crm.Price").unwrap().soft_window_ms, Some(5));
         assert_eq!(e.type_of("crm.Customer").unwrap().soft_window_ms, None);
         assert_eq!(e.attempts, 1);
+        assert_eq!(e.store_names().collect::<Vec<_>>(), ["lake", "pg"]);
+        assert_eq!(format!("{:?}", e.participants()).matches("lake").count(), 1);
     }
 
     #[test]
