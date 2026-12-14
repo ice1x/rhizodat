@@ -49,6 +49,13 @@
   locks, so two writers of one version cannot both win. `Entities::get` reads
   an entity's latest version (known at a moment). Native `execute` statements
   are not run by it yet.
+- `rhizodat-server` (server mode, step 3): HTTP/JSON over the entity runner.
+  `rhizodat-server --schema FILE --store NAME=DSN... [--journal DSN]` serves
+  `POST /v1/units` (a Unit of Work document; `409` with the current version on
+  a version conflict, `422` for a refused operation, `503` when worth
+  retrying), `GET /v1/entities/{type}/{dat_id}[?known_at=]`, `/healthz` and
+  Prometheus `/metrics`; with a journal, recovery runs in the background.
+  `--install` creates the parts' tables. Not yet published as a binary.
 
 ## 0.3.0 — entity repositories in Go
 
