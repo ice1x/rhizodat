@@ -100,8 +100,8 @@ and answers with the outcome.
    coordinator over HTTP/JSON, recovery as a background task, health and
    metrics. The server knows the entity types from an **entity schema file**
    (decided 2026-12-05, below), not from the application's classes.
-   **Done so far:** the schema file, and `rhizodat_units::entities`, the
-   repository logic over it (below); next the HTTP server around it.
+   **Done:** the schema file, `rhizodat_units::entities` (the repository
+   logic over it) and the `rhizodat-server` crate (below).
 4. A client in Python and Go that builds the document from repositories and
    retries on conflict.
 
@@ -226,3 +226,36 @@ schema's kind), it runs a `UnitDocument` as one meta-transaction:
 `Entities::get(type, dat_id, known_at)` reads the latest version, with the
 parts of one meta-transaction (read again at an older time while stores are
 still finishing one).
+
+## Running the server
+
+```sh
+rhizodat schema myapp.models --store pg=postgres --store graph=drevo -o schema.json
+rhizodat-server --schema schema.json \
+    --store pg=postgresql://app@db/app --store graph=drevo+bolt://graph:7687 \
+    --journal postgresql://app@db/app --install
+```
+
+Each `--store` names a store of the schema with its DSN (the kind comes from
+the schema); two stores or more need `--journal` (a PostgreSQL journal,
+`dat_journal`), and with one, recovery runs every `--recovery-interval-ms`
+over records older than `--stale-after-ms`. `--install` creates missing part
+tables; without it the server expects them (installed by the application's
+migrations). It listens on `127.0.0.1:8650` unless `--listen` says
+otherwise; `--help` lists every option.
+
+| Request | Answer |
+|---|---|
+| `POST /v1/units`, a Unit of Work document | `200 {"status": "committed", "dat_txn", "dat_tx_time"}`; `202` with `"pending"` when recovery finishes some branches |
+| | `400 invalid_document`: not a document |
+| | `409 version_conflict`, `conflict: {type, dat_id, expected, actual}`: reread and resend |
+| | `422` `invalid` / `exists` / `not_found` / `not_restorable` / `aborted`: the request as sent will not succeed |
+| | `503 unavailable` (`retryable: true`): a store is down or kept aborting; resend later |
+| | `500 in_doubt` with `dat_txn`: the outcome is unknown until recovery; do not resend blindly |
+| `GET /v1/entities/{type}/{dat_id}[?known_at=HLC]` | `200 {type, dat_id, dat_version, created, deleted, fields}` (tagged values; a soft delete has `deleted: true`); `404 not_found` / `unknown_type` |
+| `GET /healthz` | `200 {"status": "ok"}` |
+| `GET /metrics` | Prometheus text: `rhizodat_units_total{outcome=...}`, `rhizodat_recovery_*` |
+
+`dat_version` and `dat_tx_time` are 64-bit integers past 2**53: a client must
+not read them as doubles. A request is capped by `--max-body-bytes`
+(16 MiB by default, `413` above it).
