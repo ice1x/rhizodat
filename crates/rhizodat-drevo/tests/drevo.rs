@@ -10,12 +10,10 @@
 //! removes what it left; an embedded graph is the test's own.
 
 use std::error::Error;
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rhizodat_core::adapter::Adapter;
 use rhizodat_core::clock::HybridLogicalClock;
 use rhizodat_core::coordinator::{Coordinator, Outcome};
 use rhizodat_core::gid::gid_for;
@@ -32,42 +30,6 @@ use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 static FENCE: Mutex<()> = Mutex::const_new(());
-
-fn env_test(key: &str) -> Option<String> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let text = std::fs::read_to_string(path).ok()?;
-    let prefix = format!("{key}=");
-    text.lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| l.strip_prefix(&prefix))
-        .map(str::to_owned)
-}
-
-fn reachable(host: &str, port: u16) -> bool {
-    (host, port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok())
-}
-
-/// The DSN under `key` (of `adapter`'s store), or `None` (skip) when it comes from `.env.test` and nothing listens.
-fn dsn(key: &str, adapter: &Adapter) -> Option<String> {
-    if let Ok(dsn) = std::env::var(key) {
-        return Some(dsn);
-    }
-    let dsn = env_test(key)?;
-    let parsed = adapter.parse(&dsn).expect("a valid DSN in .env.test");
-    if reachable(
-        parsed.host().unwrap_or("127.0.0.1"),
-        parsed.port().unwrap_or(0),
-    ) {
-        Some(dsn)
-    } else {
-        eprintln!("skipped: {key} from .env.test is not running (docker compose up -d --wait)");
-        None
-    }
-}
 
 fn new_id() -> Uuid {
     IdGenerator::new().generate().unwrap()
@@ -97,7 +59,7 @@ impl Graph {
         let name = format!("graph_{tag}");
         let (dsn, store, turn) = match target {
             Target::Bolt => {
-                let dsn = dsn("RHIZODAT_TEST_DREVO_BOLT", &rhizodat_drevo::ADAPTER)?;
+                let dsn = rhizodat_testenv::dsn("RHIZODAT_TEST_DREVO_BOLT")?;
                 let turn = FENCE.lock().await;
                 let store = DrevoStore::new(&dsn, &name).unwrap();
                 (Some(dsn), store, Some(turn))
@@ -622,7 +584,7 @@ struct Tracker {
 
 impl Tracker {
     async fn new(target: Target) -> Option<Self> {
-        let pg_dsn = dsn("RHIZODAT_TEST_PG_DSN", &rhizodat_postgres::ADAPTER)?;
+        let pg_dsn = rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN")?;
         let graph = Graph::new(target).await?;
         let (admin, conn) = tokio_postgres::connect(&pg_dsn, tokio_postgres::NoTls)
             .await

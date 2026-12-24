@@ -8,35 +8,10 @@
 #![allow(clippy::too_many_lines, clippy::many_single_char_names)]
 
 use std::ffi::{CStr, CString, c_char};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::ptr;
-use std::time::Duration;
 
 use rhizodat_ffi::*;
 use serde_json::{Value, json};
-
-fn dsn(var: &str, port: u16) -> Option<String> {
-    if let Ok(dsn) = std::env::var(var) {
-        return Some(dsn);
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let dsn = std::fs::read_to_string(path)
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix(&format!("{var}=")))?
-        .to_owned();
-    let up = ("127.0.0.1", port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok());
-    if up {
-        Some(dsn)
-    } else {
-        eprintln!("skipped: {var} from .env.test is not running (docker compose up -d --wait)");
-        None
-    }
-}
 
 fn c(text: &str) -> CString {
     CString::new(text).unwrap()
@@ -124,8 +99,8 @@ fn requests_table(ns: &str) -> Value {
 #[test]
 fn rows_go_into_iceberg_with_postgres_in_one_meta_transaction() {
     let (Some(rest), Some(pg)) = (
-        dsn("RHIZODAT_TEST_ICEBERG_REST_DSN", 58181),
-        dsn("RHIZODAT_TEST_PG_DSN", 55440),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_ICEBERG_REST_DSN"),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN"),
     ) else {
         return;
     };
@@ -250,7 +225,7 @@ fn rows_go_into_iceberg_with_postgres_in_one_meta_transaction() {
 
 #[test]
 fn what_iceberg_cannot_take_is_refused() {
-    let Some(rest) = dsn("RHIZODAT_TEST_ICEBERG_REST_DSN", 58181) else {
+    let Some(rest) = rhizodat_testenv::dsn("RHIZODAT_TEST_ICEBERG_REST_DSN") else {
         return;
     };
     let store = lake(&rest);
@@ -301,7 +276,7 @@ fn what_iceberg_cannot_take_is_refused() {
 
 #[test]
 fn iceberg_entity_parts_are_written_in_a_unit_and_read_by_known_time() {
-    let Some(dsn) = dsn("RHIZODAT_TEST_ICEBERG_REST_DSN", 58181) else {
+    let Some(dsn) = rhizodat_testenv::dsn("RHIZODAT_TEST_ICEBERG_REST_DSN") else {
         return;
     };
     let store = lake(&dsn);

@@ -6,7 +6,6 @@
 //! with a hint when that server is not running). Each test works in its own
 //! schema, dropped afterwards.
 
-use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use rhizodat_core::identity::IdGenerator;
@@ -17,35 +16,7 @@ use rhizodat_postgres::parts::{ColumnType, PartSpec, PartVersion, PostgresParts}
 use uuid::Uuid;
 
 fn pg_dsn() -> Option<String> {
-    if let Ok(dsn) = std::env::var("RHIZODAT_TEST_PG_DSN") {
-        return Some(dsn);
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let dsn = std::fs::read_to_string(path)
-        .ok()?
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| l.strip_prefix("RHIZODAT_TEST_PG_DSN="))
-        .map(str::to_owned)?;
-    let config: tokio_postgres::Config = dsn.parse().ok()?;
-    let host = match config.get_hosts().first() {
-        Some(tokio_postgres::config::Host::Tcp(h)) => h.clone(),
-        _ => return Some(dsn),
-    };
-    let port = config.get_ports().first().copied().unwrap_or(5432);
-    let up = (host.as_str(), port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok());
-    if up {
-        Some(dsn)
-    } else {
-        eprintln!(
-            "skipped: PostgreSQL from .env.test is not running (docker compose up -d --wait)"
-        );
-        None
-    }
+    rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN")
 }
 
 fn new_id() -> Uuid {

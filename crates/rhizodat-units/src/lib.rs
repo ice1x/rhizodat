@@ -370,6 +370,24 @@ pub enum UnitError {
     Commit(CommitError),
 }
 
+impl std::fmt::Display for UnitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Connect(c) => write!(f, "cannot open a branch: {}", c.error),
+            Self::Commit(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl Error for UnitError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Connect(c) => Some(&*c.error),
+            Self::Commit(e) => Some(e),
+        }
+    }
+}
+
 impl std::fmt::Debug for ConnectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConnectError")

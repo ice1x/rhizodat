@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Hardening after an audit for typical AI-agent defects (catalogued in the
+  `rust-ai-slop` knowledge graph):
+  - `rhizodat-server` no longer shuts down at start when a signal handler
+    cannot be registered (a failed `ctrl_c()` used to read as the signal).
+  - Errors keep their cause: `EntityError` gains `Part`, `Value`,
+    `UnknownType` and `Internal` and implements `source()`, `UnitError`
+    implements `Display` and `Error`, and the server's `start` / `serve`
+    return a typed `ServerError` instead of `String`. A clock or id failure
+    answers `500 internal` instead of `503`.
+  - A part's store and spec are bound in one value, so no lookup or
+    `unreachable!` stands between them.
+  - `rhizodat_core::rows::to_json` (the tagged form as a JSON value).
+  - Tests: the twelve copies of the DSN helper become the dev crate
+    `rhizodat-testenv`, which fails a service-backed test instead of
+    skipping it under `CI` or `RHIZODAT_REQUIRE_SERVICES`.
 - Version preconditions (the first step of server mode, decided in
   `docs/development/server.md`): entities carry `dat_version`, the
   `dat_tx_time` of the version they were read at (and written at, on the
