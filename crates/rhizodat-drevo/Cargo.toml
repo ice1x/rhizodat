@@ -24,6 +24,7 @@ tokio = { version = "1", features = ["sync", "time"] }
 uuid = "1"
 
 [dev-dependencies]
+rhizodat-testenv = { path = "../rhizodat-testenv" }
 rhizodat-postgres = { path = "../rhizodat-postgres" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tokio-postgres = "0.7"

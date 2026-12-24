@@ -12,9 +12,7 @@
 //! are found and rolled back afterwards.
 
 use std::error::Error;
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use rhizodat_core::clock::HybridLogicalClock;
@@ -34,43 +32,9 @@ use rhizodat_postgres::{
 };
 use uuid::Uuid;
 
-fn env_test_dsn() -> Option<String> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let text = std::fs::read_to_string(path).ok()?;
-    text.lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| l.strip_prefix("RHIZODAT_TEST_PG_DSN="))
-        .map(str::to_owned)
-}
-
-fn reachable(dsn: &str) -> bool {
-    let config: tokio_postgres::Config = dsn.parse().expect("a valid DSN");
-    let host = match config.get_hosts().first() {
-        Some(tokio_postgres::config::Host::Tcp(h)) => h.clone(),
-        _ => return true, // a socket path: let the driver report it
-    };
-    let port = config.get_ports().first().copied().unwrap_or(5432);
-    (host.as_str(), port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok())
-}
-
 /// The test DSN, or `None` (skip) when it comes from `.env.test` and nothing listens.
 fn pg_dsn() -> Option<String> {
-    if let Ok(dsn) = std::env::var("RHIZODAT_TEST_PG_DSN") {
-        return Some(dsn);
-    }
-    let dsn = env_test_dsn()?;
-    if reachable(&dsn) {
-        Some(dsn)
-    } else {
-        eprintln!(
-            "skipped: PostgreSQL from .env.test is not running (docker compose up -d --wait)"
-        );
-        None
-    }
+    rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN")
 }
 
 fn new_id() -> Uuid {

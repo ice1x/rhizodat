@@ -6,7 +6,6 @@
 //! DSNs come from `RHIZODAT_TEST_*`, else `.env.test` (skipped with a hint
 //! when nothing listens there).
 
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,30 +23,6 @@ use rhizodat_units::entities::{Entities, Entity, EntityError, Options, PartStore
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// The DSN in `var`, else `.env.test`'s when `port` on localhost answers.
-fn dsn(var: &str, port: u16) -> Option<String> {
-    if let Ok(dsn) = std::env::var(var) {
-        return Some(dsn);
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let dsn = std::fs::read_to_string(path)
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix(&format!("{var}=")))?
-        .to_owned();
-    let up = ("127.0.0.1", port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok());
-    if up {
-        Some(dsn)
-    } else {
-        eprintln!("skipped: {var} from .env.test is not running (docker compose up -d --wait)");
-        None
-    }
-}
-
 fn suffix() -> String {
     IdGenerator::new().generate().unwrap().simple().to_string()[20..].to_owned()
 }
@@ -64,7 +39,7 @@ struct Pg {
 
 impl Pg {
     async fn new() -> Option<Self> {
-        let dsn = dsn("RHIZODAT_TEST_PG_DSN", 55440)?;
+        let dsn = rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN")?;
         let schema = format!("entities_{}", suffix());
         PostgresStore::new(&dsn, "setup", None)
             .unwrap()
@@ -398,7 +373,7 @@ async fn a_document_is_one_meta_transaction() {
     let unknown = json!([{"op": "add", "type": "crm.Nope", "dat_id": a.to_string(), "fields": {}}]);
     assert!(matches!(
         run(&entities, &unknown).await,
-        Err(EntityError::Invalid(_))
+        Err(EntityError::UnknownType(t)) if t == "crm.Nope"
     ));
     let execute = json!([{"op": "execute", "store": "pg", "statement": "SELECT 1"}]);
     assert!(
@@ -462,9 +437,9 @@ async fn two_writers_of_one_version_one_wins() {
 async fn one_type_over_four_stores() {
     let pg = pg!();
     let (Some(ch), Some(bolt), Some(rest)) = (
-        dsn("RHIZODAT_TEST_CLICKHOUSE_DSN", 58123),
-        dsn("RHIZODAT_TEST_DREVO_BOLT", 57687),
-        dsn("RHIZODAT_TEST_ICEBERG_REST_DSN", 58181),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_CLICKHOUSE_DSN"),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_DREVO_BOLT"),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_ICEBERG_REST_DSN"),
     ) else {
         pg.drop().await;
         return;

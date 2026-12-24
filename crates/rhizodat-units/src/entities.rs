@@ -30,7 +30,7 @@ use rhizodat_core::document::{Op, UnitDocument, WriteKind};
 use rhizodat_core::identity::IdGenerator;
 use rhizodat_core::journal::Journal;
 use rhizodat_core::rows::RowValue;
-use rhizodat_core::schema::{EntitySchema, SchemaType, StoreKind};
+use rhizodat_core::schema::{EntitySchema, SchemaPart, SchemaType, StoreKind};
 use rhizodat_core::store::{BoxError, Participant, Participants, VersionConflict};
 use rhizodat_drevo::DrevoStore;
 use rhizodat_drevo::parts::{DrevoPartSpec, DrevoParts, FieldKind as DrevoKind};
@@ -61,12 +61,28 @@ const CONSISTENT_READS: usize = 5;
 /// Why entities could not be set up, read or written.
 #[derive(Debug)]
 pub enum EntityError {
-    /// The schema does not fit the stores (a missing store, a kind mismatch,
-    /// a part the store refuses).
+    /// The schema does not fit the stores: a part's store is missing or of
+    /// another kind, two stores share a name.
     Schema(String),
-    /// An operation that cannot run as given: an unknown type or field, a bad
+    /// A store refuses a part of the schema (its table, a field or a type).
+    Part {
+        /// The type and store of the part.
+        part: String,
+        /// The store's refusal.
+        source: BoxError,
+    },
+    /// An entity type the schema does not have.
+    UnknownType(String),
+    /// An operation that cannot run as given: an unknown field, a bad
     /// valid-time period or vector, an operation this runner does not take.
     Invalid(String),
+    /// A value a part's store refuses (a list in a column that holds none).
+    Value {
+        /// The entity type.
+        type_name: String,
+        /// The store's refusal.
+        source: BoxError,
+    },
     /// `add` of an entity that has versions, or `save` over a soft delete.
     Exists(String),
     /// A write to an entity with no live version.
@@ -78,6 +94,9 @@ pub enum EntityError {
     Conflict(VersionConflict),
     /// A store could not be read (or a part installed).
     Store(BoxError),
+    /// The clock or the id generator failed (a wall clock out of range, an
+    /// exhausted logical counter).
+    Internal(BoxError),
     /// The commit did not happen (or its outcome is unknown: in doubt).
     Commit(UnitError),
 }
@@ -86,19 +105,39 @@ impl fmt::Display for EntityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Schema(m) => write!(f, "schema: {m}"),
+            Self::Part { part, source } => write!(f, "schema: part {part}: {source}"),
+            Self::UnknownType(t) => write!(f, "invalid: unknown entity type {t:?}"),
             Self::Invalid(m) => write!(f, "invalid: {m}"),
+            Self::Value { type_name, source } => write!(f, "invalid: {type_name}: {source}"),
             Self::Exists(m) => write!(f, "entity exists: {m}"),
             Self::NotFound(m) => write!(f, "entity not found: {m}"),
             Self::NotRestorable(m) => write!(f, "not restorable: {m}"),
             Self::Conflict(c) => write!(f, "{c}"),
             Self::Store(e) => write!(f, "store: {e}"),
-            Self::Commit(UnitError::Connect(c)) => write!(f, "connect: {}", c.error),
-            Self::Commit(UnitError::Commit(e)) => write!(f, "{e}"),
+            Self::Internal(e) => write!(f, "internal: {e}"),
+            Self::Commit(e) => write!(f, "{e}"),
         }
     }
 }
 
-impl std::error::Error for EntityError {}
+impl std::error::Error for EntityError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Part { source, .. }
+            | Self::Value { source, .. }
+            | Self::Store(source)
+            | Self::Internal(source) => Some(&**source),
+            Self::Conflict(c) => Some(c),
+            Self::Commit(e) => Some(e),
+            Self::Schema(_)
+            | Self::UnknownType(_)
+            | Self::Invalid(_)
+            | Self::Exists(_)
+            | Self::NotFound(_)
+            | Self::NotRestorable(_) => None,
+        }
+    }
+}
 
 fn store_error(e: impl Into<BoxError>) -> EntityError {
     EntityError::Store(e.into())
@@ -144,83 +183,94 @@ impl PartStore {
     }
 }
 
-/// A part's spec in its store's terms.
-#[derive(Clone, Debug)]
-enum Spec {
-    Postgres(PartSpec),
-    ClickHouse(ClickHousePartSpec),
-    Drevo(DrevoPartSpec),
-    Iceberg(IcebergPartSpec),
+/// An Iceberg catalog, by its DSN and store name.
+#[derive(Clone)]
+struct Lake {
+    dsn: Arc<str>,
+    name: Arc<str>,
+}
+
+/// A part's store and its spec in that store's terms: one value, so a spec
+/// can never meet a store of another kind.
+enum Bound {
+    Postgres(Arc<PostgresStore>, PartSpec),
+    ClickHouse(Arc<ClickHouseStore>, ClickHousePartSpec),
+    Drevo(Arc<DrevoStore>, DrevoPartSpec),
+    Iceberg(Lake, IcebergPartSpec),
 }
 
 /// One store's share of one entity type.
-#[derive(Clone, Debug)]
 struct Part {
     store: String,
     table: String,
-    spec: Spec,
+    bound: Bound,
     /// The field names, in order (the validity fields last, when any).
     fields: Vec<String>,
 }
 
-fn spec_of(type_name: &str, part: &rhizodat_core::schema::SchemaPart) -> Result<Spec, String> {
+/// The part's spec over `store`, which must be of the part's kind.
+fn bind(type_name: &str, part: &SchemaPart, store: &PartStore) -> Result<Bound, EntityError> {
+    let refused = |source: BoxError| EntityError::Part {
+        part: format!("{type_name} in {:?}", part.store),
+        source,
+    };
     let fields = part.fields.iter();
-    Ok(match part.kind {
-        StoreKind::Postgres => Spec::Postgres(
-            PartSpec::new(
-                type_name,
-                &part.table,
-                fields
-                    .map(|f| Ok((f.name.clone(), f.field_type.parse::<ColumnType>()?)))
-                    .collect::<Result<_, rhizodat_postgres::ConfigError>>()
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?,
-        ),
-        StoreKind::ClickHouse => Spec::ClickHouse(
-            ClickHousePartSpec::new(
-                type_name,
-                &part.table,
-                fields
-                    .map(|f| Ok((f.name.clone(), f.field_type.parse::<ChColumn>()?)))
-                    .collect::<Result<_, rhizodat_clickhouse::ClickHouseError>>()
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?,
-        ),
-        StoreKind::Drevo => Spec::Drevo(
-            DrevoPartSpec::new(
-                type_name,
-                &part.table,
-                fields
-                    .map(|f| {
-                        Ok((
-                            f.name.clone(),
-                            f.field_type.parse::<DrevoKind>()?,
-                            f.ref_type.is_some(),
-                        ))
-                    })
-                    .collect::<Result<_, rhizodat_drevo::ConfigError>>()
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?,
-        ),
-        StoreKind::Iceberg => Spec::Iceberg(
-            IcebergPartSpec::new(
-                type_name,
-                &part.table,
-                fields
-                    .map(|f| Ok((f.name.clone(), f.field_type.parse::<IcebergKind>()?)))
-                    .collect::<Result<_, rhizodat_iceberg::IcebergError>>()
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?,
-        ),
+    Ok(match store {
+        PartStore::Postgres(s) if part.kind == StoreKind::Postgres => {
+            let columns = fields
+                .map(|f| Ok((f.name.clone(), f.field_type.parse::<ColumnType>()?)))
+                .collect::<Result<_, rhizodat_postgres::ConfigError>>()
+                .map_err(|e| refused(e.into()))?;
+            let spec =
+                PartSpec::new(type_name, &part.table, columns).map_err(|e| refused(e.into()))?;
+            Bound::Postgres(s.clone(), spec)
+        }
+        PartStore::ClickHouse(s) if part.kind == StoreKind::ClickHouse => {
+            let columns = fields
+                .map(|f| Ok((f.name.clone(), f.field_type.parse::<ChColumn>()?)))
+                .collect::<Result<_, rhizodat_clickhouse::ClickHouseError>>()
+                .map_err(|e| refused(e.into()))?;
+            let spec = ClickHousePartSpec::new(type_name, &part.table, columns)
+                .map_err(|e| refused(e.into()))?;
+            Bound::ClickHouse(s.clone(), spec)
+        }
+        PartStore::Drevo(s) if part.kind == StoreKind::Drevo => {
+            let columns = fields
+                .map(|f| {
+                    let kind = f.field_type.parse::<DrevoKind>()?;
+                    Ok((f.name.clone(), kind, f.ref_type.is_some()))
+                })
+                .collect::<Result<_, rhizodat_drevo::ConfigError>>()
+                .map_err(|e| refused(e.into()))?;
+            let spec = DrevoPartSpec::new(type_name, &part.table, columns)
+                .map_err(|e| refused(e.into()))?;
+            Bound::Drevo(s.clone(), spec)
+        }
+        PartStore::Iceberg { dsn, name } if part.kind == StoreKind::Iceberg => {
+            let columns = fields
+                .map(|f| Ok((f.name.clone(), f.field_type.parse::<IcebergKind>()?)))
+                .collect::<Result<_, rhizodat_iceberg::IcebergError>>()
+                .map_err(|e| refused(e.into()))?;
+            let spec = IcebergPartSpec::new(type_name, &part.table, columns)
+                .map_err(|e| refused(e.into()))?;
+            let lake = Lake {
+                dsn: dsn.clone(),
+                name: name.clone(),
+            };
+            Bound::Iceberg(lake, spec)
+        }
+        other => {
+            return Err(EntityError::Schema(format!(
+                "{type_name}: store {:?} is {}, the schema says {}",
+                part.store,
+                other.kind().name(),
+                part.kind.name()
+            )));
+        }
     })
 }
 
 /// One entity type, as the runner uses it.
-#[derive(Clone, Debug)]
 struct EntityType {
     name: String,
     parts: Vec<Part>,
@@ -234,7 +284,11 @@ struct EntityType {
 }
 
 impl EntityType {
-    fn new(t: &SchemaType, default_window_ms: i64) -> Result<Self, String> {
+    fn new(
+        t: &SchemaType,
+        stores: &BTreeMap<String, PartStore>,
+        default_window_ms: i64,
+    ) -> Result<Self, EntityError> {
         let mut parts = Vec::with_capacity(t.parts.len());
         let mut owner = BTreeMap::new();
         let mut vectors = BTreeMap::new();
@@ -247,10 +301,16 @@ impl EntityType {
                     vectors.insert(f.name.clone(), d);
                 }
             }
+            let Some(store) = stores.get(&p.store) else {
+                return Err(EntityError::Schema(format!(
+                    "{}: no store {:?}",
+                    t.type_name, p.store
+                )));
+            };
             parts.push(Part {
                 store: p.store.clone(),
                 table: p.table.clone(),
-                spec: spec_of(&t.type_name, p)?,
+                bound: bind(&t.type_name, p, store)?,
                 fields: p.fields.iter().map(|f| f.name.clone()).collect(),
             });
         }
@@ -474,8 +534,9 @@ impl Entities {
     ///
     /// # Errors
     ///
-    /// [`EntityError::Schema`] when a part's store is not among `stores`, is of
-    /// another kind, or refuses the part's spec; two stores with one name.
+    /// [`EntityError::Schema`] when a part's store is not among `stores` or is
+    /// of another kind, or two stores share a name; [`EntityError::Part`] when
+    /// a store refuses a part's spec.
     pub fn new(
         schema: &EntitySchema,
         stores: Vec<PartStore>,
@@ -494,25 +555,7 @@ impl Entities {
         }
         let mut types = BTreeMap::new();
         for t in &schema.types {
-            for p in &t.parts {
-                let Some(store) = by_name.get(&p.store) else {
-                    return Err(EntityError::Schema(format!(
-                        "{}: no store {:?}",
-                        t.type_name, p.store
-                    )));
-                };
-                if store.kind() != p.kind {
-                    return Err(EntityError::Schema(format!(
-                        "{}: store {:?} is {}, the schema says {}",
-                        t.type_name,
-                        p.store,
-                        store.kind().name(),
-                        p.kind.name()
-                    )));
-                }
-            }
-            let kind =
-                EntityType::new(t, options.default_window_ms).map_err(EntityError::Schema)?;
+            let kind = EntityType::new(t, &by_name, options.default_window_ms)?;
             types.insert(t.type_name.clone(), kind);
         }
         Ok(Self {
@@ -528,7 +571,7 @@ impl Entities {
     fn type_of(&self, type_name: &str) -> Result<&EntityType, EntityError> {
         self.types
             .get(type_name)
-            .ok_or_else(|| EntityError::Invalid(format!("unknown entity type {type_name:?}")))
+            .ok_or_else(|| EntityError::UnknownType(type_name.to_owned()))
     }
 
     /// Create every part's table (drevo: index) if missing. Idempotent.
@@ -540,25 +583,18 @@ impl Entities {
         let mut lakes = Lakes::default();
         for t in self.types.values() {
             for part in &t.parts {
-                match (&self.stores[&part.store], &part.spec) {
-                    (PartStore::Postgres(s), Spec::Postgres(spec)) => {
+                match &part.bound {
+                    Bound::Postgres(s, spec) => s.install_part(spec).await.map_err(store_error)?,
+                    Bound::ClickHouse(s, spec) => {
                         s.install_part(spec).await.map_err(store_error)?;
                     }
-                    (PartStore::ClickHouse(s), Spec::ClickHouse(spec)) => {
-                        s.install_part(spec).await.map_err(store_error)?;
-                    }
-                    (PartStore::Drevo(s), Spec::Drevo(spec)) => {
+                    Bound::Drevo(s, spec) => {
                         s.install_part(spec).await.map_err(EntityError::Store)?;
                     }
-                    (store @ PartStore::Iceberg { .. }, Spec::Iceberg(spec)) => {
-                        let lake = lakes
-                            .of(&part.store, store)
-                            .connect()
-                            .await
-                            .map_err(EntityError::Store)?;
-                        lake.install_part(spec).await.map_err(EntityError::Store)?;
+                    Bound::Iceberg(lake, spec) => {
+                        let store = lakes.of(lake).connect().await.map_err(EntityError::Store)?;
+                        store.install_part(spec).await.map_err(EntityError::Store)?;
                     }
-                    _ => unreachable!("a part's spec is its store's kind"),
                 }
             }
         }
@@ -570,7 +606,7 @@ impl Entities {
     ///
     /// # Errors
     ///
-    /// [`EntityError::Invalid`] for an unknown type; [`EntityError::Store`].
+    /// [`EntityError::UnknownType`]; [`EntityError::Store`].
     pub async fn get(
         &self,
         type_name: &str,
@@ -586,12 +622,12 @@ impl Entities {
         for _ in 0..CONSISTENT_READS {
             let mut snap = Vec::with_capacity(t.parts.len());
             for part in &t.parts {
-                match self.read(&mut lakes, part, dat_id, known_at).await? {
+                match read(&mut lakes, part, dat_id, known_at).await? {
                     Some(v) => snap.push(v),
                     None => return Ok(None),
                 }
             }
-            if snap.iter().all(|v| v.dat_txn == snap[0].dat_txn) {
+            if snap.windows(2).all(|w| w[0].dat_txn == w[1].dat_txn) {
                 return Ok(Some(assemble(t, dat_id, &snap)));
             }
             known_at = snap.iter().filter_map(|v| v.dat_tx_time).min();
@@ -599,50 +635,14 @@ impl Entities {
         Ok(None)
     }
 
-    async fn read(
-        &self,
-        lakes: &mut Lakes,
-        part: &Part,
-        dat_id: Uuid,
-        known_at: Option<i64>,
-    ) -> Result<Option<Version>, EntityError> {
-        Ok(match (&self.stores[&part.store], &part.spec) {
-            (PartStore::Postgres(s), Spec::Postgres(spec)) => s
-                .read_part(spec, dat_id, known_at)
-                .await
-                .map_err(EntityError::Store)?
-                .map(|v| committed!(v)),
-            (PartStore::ClickHouse(s), Spec::ClickHouse(spec)) => s
-                .read_part(spec, dat_id, known_at)
-                .await
-                .map_err(EntityError::Store)?
-                .map(|v| committed!(v)),
-            (PartStore::Drevo(s), Spec::Drevo(spec)) => s
-                .read_part(spec, dat_id, known_at)
-                .await
-                .map_err(EntityError::Store)?
-                .map(|v| committed!(v)),
-            (store @ PartStore::Iceberg { .. }, Spec::Iceberg(spec)) => lakes
-                .of(&part.store, store)
-                .connect()
-                .await
-                .map_err(EntityError::Store)?
-                .read_part(spec, dat_id, known_at)
-                .await
-                .map_err(EntityError::Store)?
-                .map(|v| committed!(v)),
-            _ => unreachable!("a part's spec is its store's kind"),
-        })
-    }
-
     /// Run `doc` as one meta-transaction, again while it aborts retryably.
     ///
     /// # Errors
     ///
-    /// The first operation's refusal ([`EntityError::Invalid`], `Exists`,
-    /// `NotFound`, `NotRestorable`, `Conflict`), a store's read error, or the
-    /// commit's ([`EntityError::Conflict`] for a precondition that failed under
-    /// the lock, [`EntityError::Commit`] otherwise).
+    /// The first operation's refusal ([`EntityError::UnknownType`], `Invalid`, `Value`,
+    /// `Exists`, `NotFound`, `NotRestorable`, `Conflict`), a store's read error,
+    /// or the commit's ([`EntityError::Conflict`] for a precondition that failed
+    /// under the lock, [`EntityError::Commit`] otherwise).
     pub async fn run(&self, doc: &UnitDocument) -> Result<Outcome, EntityError> {
         let mut attempt = 0;
         loop {
@@ -655,28 +655,28 @@ impl Entities {
             let dat_txn = self
                 .ids
                 .generate()
-                .map_err(|e| EntityError::Store(e.to_string().into()))?;
+                .map_err(|e| EntityError::Internal(Box::new(e)))?;
+            let again = attempt < self.attempts;
             match commit(self.journal.clone(), self.clock.clone(), dat_txn, &stores).await {
                 Ok(outcome) => return Ok(outcome),
-                Err(UnitError::Commit(CommitError::Aborted { cause, .. }))
-                    if cause.downcast_ref::<VersionConflict>().is_some() =>
-                {
-                    let conflict = cause
-                        .downcast_ref::<VersionConflict>()
-                        .cloned()
-                        .unwrap_or_else(|| unreachable!("checked above"));
-                    return Err(EntityError::Conflict(conflict));
-                }
-                Err(
-                    UnitError::Connect(crate::ConnectError {
-                        retryable: true, ..
-                    })
-                    | UnitError::Commit(CommitError::Aborted {
-                        retryable: true, ..
-                    }),
-                ) if attempt < self.attempts => {
-                    tokio::time::sleep(Duration::from_millis(20 << attempt.min(6))).await;
-                }
+                Err(UnitError::Commit(CommitError::Aborted {
+                    dat_txn,
+                    retryable,
+                    cause,
+                })) => match cause.downcast::<VersionConflict>() {
+                    Ok(conflict) => return Err(EntityError::Conflict(*conflict)),
+                    Err(_) if retryable && again => backoff(attempt).await,
+                    Err(cause) => {
+                        return Err(EntityError::Commit(UnitError::Commit(
+                            CommitError::Aborted {
+                                dat_txn,
+                                retryable,
+                                cause,
+                            },
+                        )));
+                    }
+                },
+                Err(UnitError::Connect(c)) if c.retryable && again => backoff(attempt).await,
                 Err(e) => return Err(EntityError::Commit(e)),
             }
         }
@@ -705,17 +705,52 @@ impl Entities {
             .collect()
     }
 
-    /// The names of the stores.
-    pub fn store_names(&self) -> impl Iterator<Item = &str> {
-        self.stores.keys().map(String::as_str)
-    }
-
     fn now(&self) -> Result<i64, EntityError> {
         self.clock
             .now()
             .map(HlcTimestamp::encode)
-            .map_err(|e| EntityError::Store(e.to_string().into()))
+            .map_err(|e| EntityError::Internal(Box::new(e)))
     }
+}
+
+/// The pause before re-running a document that aborted retryably.
+async fn backoff(attempt: u32) {
+    tokio::time::sleep(Duration::from_millis(20 << attempt.min(6))).await;
+}
+
+/// The latest committed version of a part known at `known_at`.
+async fn read(
+    lakes: &mut Lakes,
+    part: &Part,
+    dat_id: Uuid,
+    known_at: Option<i64>,
+) -> Result<Option<Version>, EntityError> {
+    Ok(match &part.bound {
+        Bound::Postgres(s, spec) => s
+            .read_part(spec, dat_id, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .map(|v| committed!(v)),
+        Bound::ClickHouse(s, spec) => s
+            .read_part(spec, dat_id, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .map(|v| committed!(v)),
+        Bound::Drevo(s, spec) => s
+            .read_part(spec, dat_id, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .map(|v| committed!(v)),
+        Bound::Iceberg(lake, spec) => lakes
+            .of(lake)
+            .connect()
+            .await
+            .map_err(EntityError::Store)?
+            .read_part(spec, dat_id, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .map(|v| committed!(v)),
+    })
 }
 
 fn assemble(t: &EntityType, dat_id: Uuid, snap: &[Version]) -> Entity {
@@ -728,12 +763,16 @@ fn assemble(t: &EntityType, dat_id: Uuid, snap: &[Version]) -> Entity {
             }
         }
     }
-    let first = &snap[0];
+    // every type has a part (the schema refuses one without), so a complete
+    // snapshot has a first version
+    let (dat_version, created, deleted) = snap.first().map_or((None, None, false), |v| {
+        (v.dat_tx_time, v.created, v.deleted)
+    });
     Entity {
         dat_id,
-        dat_version: first.dat_tx_time,
-        created: first.created,
-        deleted: first.deleted,
+        dat_version,
+        created,
+        deleted,
         fields,
     }
 }
@@ -743,13 +782,10 @@ fn assemble(t: &EntityType, dat_id: Uuid, snap: &[Version]) -> Entity {
 struct Lakes(BTreeMap<String, IcebergLake>);
 
 impl Lakes {
-    fn of(&mut self, name: &str, store: &PartStore) -> &IcebergLake {
-        let PartStore::Iceberg { dsn, name: n } = store else {
-            unreachable!("only an Iceberg store has a lake")
-        };
+    fn of(&mut self, lake: &Lake) -> &IcebergLake {
         self.0
-            .entry(name.to_owned())
-            .or_insert_with(|| IcebergLake::new(dsn.clone(), n.clone()))
+            .entry(lake.name.to_string())
+            .or_insert_with(|| IcebergLake::new(lake.dsn.clone(), lake.name.clone()))
     }
 }
 
@@ -761,18 +797,32 @@ enum Own {
     Erased,
 }
 
-/// One store's buffered parts.
-enum Buffer {
-    Postgres(PostgresParts),
-    ClickHouse(ClickHouseParts),
-    Drevo(DrevoParts),
-    Iceberg(IcebergParts),
+/// The buffered parts of one Unit of Work, by store kind and name, each with
+/// its store: a buffer can only ever hold its own kind's parts.
+#[derive(Default)]
+struct Buffers {
+    postgres: BTreeMap<String, (Arc<PostgresStore>, PostgresParts)>,
+    clickhouse: BTreeMap<String, (Arc<ClickHouseStore>, ClickHouseParts)>,
+    drevo: BTreeMap<String, (Arc<DrevoStore>, DrevoParts)>,
+    iceberg: BTreeMap<String, (Lake, IcebergParts)>,
+}
+
+/// The buffer of `name` in `map`, made on first use.
+fn slot<'m, S: Clone, P: Default>(
+    map: &'m mut BTreeMap<String, (S, P)>,
+    name: &str,
+    store: &S,
+) -> &'m mut P {
+    &mut map
+        .entry(name.to_owned())
+        .or_insert_with(|| (store.clone(), P::default()))
+        .1
 }
 
 /// One run of a document: its buffered parts and what it checked and locked.
 struct Unit<'a> {
     entities: &'a Entities,
-    buffers: BTreeMap<String, Buffer>,
+    buffers: Buffers,
     lakes: Lakes,
     checked: BTreeSet<(String, Uuid)>,
     locked: BTreeSet<(String, Uuid)>,
@@ -782,7 +832,7 @@ impl<'a> Unit<'a> {
     fn new(entities: &'a Entities) -> Self {
         Self {
             entities,
-            buffers: BTreeMap::new(),
+            buffers: Buffers::default(),
             lakes: Lakes::default(),
             checked: BTreeSet::new(),
             locked: BTreeSet::new(),
@@ -948,41 +998,51 @@ impl<'a> Unit<'a> {
             return;
         }
         for part in &t.parts {
-            match &part.spec {
-                Spec::Postgres(spec) => {
-                    if let Buffer::Postgres(b) = self.buffer(part) {
-                        b.lock(spec, id, expected);
-                    }
+            match &part.bound {
+                Bound::Postgres(s, spec) => {
+                    slot(&mut self.buffers.postgres, &part.store, s).lock(spec, id, expected);
                 }
-                Spec::Drevo(spec) => {
-                    if let Buffer::Drevo(b) = self.buffer(part) {
-                        b.lock(spec, id, expected);
-                    }
+                Bound::Drevo(s, spec) => {
+                    slot(&mut self.buffers.drevo, &part.store, s).lock(spec, id, expected);
                 }
-                Spec::ClickHouse(_) | Spec::Iceberg(_) => {}
+                Bound::ClickHouse(..) | Bound::Iceberg(..) => {}
             }
         }
-    }
-
-    fn buffer(&mut self, part: &Part) -> &mut Buffer {
-        self.buffers
-            .entry(part.store.clone())
-            .or_insert_with(|| match part.spec {
-                Spec::Postgres(_) => Buffer::Postgres(PostgresParts::new()),
-                Spec::ClickHouse(_) => Buffer::ClickHouse(ClickHouseParts::new()),
-                Spec::Drevo(_) => Buffer::Drevo(DrevoParts::new()),
-                Spec::Iceberg(_) => Buffer::Iceberg(IcebergParts::new()),
-            })
     }
 
     /// This Unit of Work's own latest version of a part: `None` when it did
     /// not touch it.
     fn own(&self, part: &Part, id: Uuid) -> Option<Own> {
-        let own = match self.buffers.get(&part.store)? {
-            Buffer::Postgres(b) => b.latest(&part.table, id)?.map(|v| pending!(v)),
-            Buffer::ClickHouse(b) => b.latest(&part.table, id)?.map(|v| pending!(v)),
-            Buffer::Drevo(b) => b.latest(&part.table, id)?.map(|v| pending!(v)),
-            Buffer::Iceberg(b) => b.latest(&part.table, id)?.map(|v| pending!(v)),
+        let (store, table) = (&part.store, &part.table);
+        let own = match &part.bound {
+            Bound::Postgres(..) => self
+                .buffers
+                .postgres
+                .get(store)?
+                .1
+                .latest(table, id)?
+                .map(|v| pending!(v)),
+            Bound::ClickHouse(..) => self
+                .buffers
+                .clickhouse
+                .get(store)?
+                .1
+                .latest(table, id)?
+                .map(|v| pending!(v)),
+            Bound::Drevo(..) => self
+                .buffers
+                .drevo
+                .get(store)?
+                .1
+                .latest(table, id)?
+                .map(|v| pending!(v)),
+            Bound::Iceberg(..) => self
+                .buffers
+                .iceberg
+                .get(store)?
+                .1
+                .latest(table, id)?
+                .map(|v| pending!(v)),
         };
         Some(own.map_or(Own::Erased, Own::Written))
     }
@@ -999,7 +1059,7 @@ impl<'a> Unit<'a> {
             let version = match self.own(part, id) {
                 Some(Own::Written(v)) => Some(v),
                 Some(Own::Erased) => None,
-                None => self.entities.read(&mut self.lakes, part, id, None).await?,
+                None => read(&mut self.lakes, part, id, None).await?,
             };
             match version {
                 Some(v) => snap.push(v),
@@ -1011,7 +1071,7 @@ impl<'a> Unit<'a> {
 
     async fn live(&mut self, t: &EntityType, id: Uuid) -> Result<Vec<Version>, EntityError> {
         match self.latest(t, id).await? {
-            Some(s) if !s[0].deleted => Ok(s),
+            Some(s) if s.first().is_some_and(|v| !v.deleted) => Ok(s),
             _ => Err(EntityError::NotFound(format!("{} {id}", t.name))),
         }
     }
@@ -1028,26 +1088,25 @@ impl<'a> Unit<'a> {
             // a new version of an existing entity: no write slips past a check
             self.lock(t, id, None);
         }
+        let refused = |source: BoxError| EntityError::Value {
+            type_name: t.name.clone(),
+            source,
+        };
         for (part, values) in t.parts.iter().zip(parts) {
-            let refused = |e: &dyn fmt::Display| EntityError::Invalid(format!("{}: {e}", t.name));
-            match (&part.spec, self.buffer(part)) {
-                (Spec::Postgres(spec), Buffer::Postgres(b)) => {
-                    b.write(spec, id, values, created, deleted)
-                        .map_err(|e| refused(&e))?;
-                }
-                (Spec::ClickHouse(spec), Buffer::ClickHouse(b)) => {
-                    b.write(spec, id, values, created, deleted)
-                        .map_err(|e| refused(&e))?;
-                }
-                (Spec::Drevo(spec), Buffer::Drevo(b)) => {
-                    b.write(spec, id, values, created, deleted)
-                        .map_err(|e| refused(&e))?;
-                }
-                (Spec::Iceberg(spec), Buffer::Iceberg(b)) => {
-                    b.write(spec, id, values, created, deleted)
-                        .map_err(|e| refused(&e))?;
-                }
-                _ => unreachable!("a store's buffer is its kind"),
+            let b = &mut self.buffers;
+            match &part.bound {
+                Bound::Postgres(s, spec) => slot(&mut b.postgres, &part.store, s)
+                    .write(spec, id, values, created, deleted)
+                    .map_err(|e| refused(e.into()))?,
+                Bound::ClickHouse(s, spec) => slot(&mut b.clickhouse, &part.store, s)
+                    .write(spec, id, values, created, deleted)
+                    .map_err(|e| refused(e.into()))?,
+                Bound::Drevo(s, spec) => slot(&mut b.drevo, &part.store, s)
+                    .write(spec, id, values, created, deleted)
+                    .map_err(|e| refused(e.into()))?,
+                Bound::Iceberg(lake, spec) => slot(&mut b.iceberg, &part.store, lake)
+                    .write(spec, id, values, created, deleted)
+                    .map_err(|e| refused(e.into()))?,
             }
         }
         Ok(())
@@ -1056,58 +1115,53 @@ impl<'a> Unit<'a> {
     fn erase(&mut self, t: &EntityType, id: Uuid) {
         self.lock(t, id, None);
         for part in &t.parts {
-            match (&part.spec, self.buffer(part)) {
-                (Spec::Postgres(spec), Buffer::Postgres(b)) => b.erase(spec, id),
-                (Spec::ClickHouse(spec), Buffer::ClickHouse(b)) => b.erase(spec, id),
-                (Spec::Drevo(spec), Buffer::Drevo(b)) => b.erase(spec, id),
-                (Spec::Iceberg(spec), Buffer::Iceberg(b)) => b.erase(spec, id),
-                _ => unreachable!("a store's buffer is its kind"),
+            let b = &mut self.buffers;
+            match &part.bound {
+                Bound::Postgres(s, spec) => slot(&mut b.postgres, &part.store, s).erase(spec, id),
+                Bound::ClickHouse(s, spec) => {
+                    slot(&mut b.clickhouse, &part.store, s).erase(spec, id);
+                }
+                Bound::Drevo(s, spec) => slot(&mut b.drevo, &part.store, s).erase(spec, id),
+                Bound::Iceberg(lake, spec) => {
+                    slot(&mut b.iceberg, &part.store, lake).erase(spec, id);
+                }
             }
         }
     }
 
     /// The buffered stores, ready to commit.
-    fn natives(&self) -> Vec<Arc<dyn NativeStore>> {
-        self.buffers
-            .iter()
-            .map(|(name, buffer)| -> Arc<dyn NativeStore> {
-                match (&self.entities.stores[name], buffer) {
-                    (PartStore::Postgres(store), Buffer::Postgres(parts)) => {
-                        Arc::new(PostgresPending {
-                            store: store.clone(),
-                            rows: PostgresRows::new(),
-                            parts: parts.clone(),
-                        })
-                    }
-                    (PartStore::ClickHouse(store), Buffer::ClickHouse(parts)) => {
-                        Arc::new(ClickHousePending {
-                            store: store.clone(),
-                            inserts: Vec::new(),
-                            parts: parts.clone(),
-                        })
-                    }
-                    (PartStore::Drevo(store), Buffer::Drevo(parts)) => Arc::new(DrevoPending {
-                        store: store.clone(),
-                        writes: rhizodat_drevo::DrevoWrites::new(),
-                        parts: parts.clone(),
-                    }),
-                    (PartStore::Iceberg { dsn, name }, Buffer::Iceberg(parts)) => {
-                        let lake = self
-                            .lakes
-                            .0
-                            .get(name.as_ref())
-                            .cloned()
-                            .unwrap_or_else(|| IcebergLake::new(dsn.clone(), name.clone()));
-                        Arc::new(IcebergPending {
-                            lake,
-                            batches: IcebergBatches::new(),
-                            parts: parts.clone(),
-                        })
-                    }
-                    _ => unreachable!("a store's buffer is its kind"),
-                }
-            })
-            .collect()
+    fn natives(&mut self) -> Vec<Arc<dyn NativeStore>> {
+        let mut out: Vec<Arc<dyn NativeStore>> = Vec::new();
+        for (store, parts) in self.buffers.postgres.values() {
+            out.push(Arc::new(PostgresPending {
+                store: store.clone(),
+                rows: PostgresRows::new(),
+                parts: parts.clone(),
+            }));
+        }
+        for (store, parts) in self.buffers.clickhouse.values() {
+            out.push(Arc::new(ClickHousePending {
+                store: store.clone(),
+                inserts: Vec::new(),
+                parts: parts.clone(),
+            }));
+        }
+        for (store, parts) in self.buffers.drevo.values() {
+            out.push(Arc::new(DrevoPending {
+                store: store.clone(),
+                writes: rhizodat_drevo::DrevoWrites::new(),
+                parts: parts.clone(),
+            }));
+        }
+        for (lake, parts) in self.buffers.iceberg.values() {
+            // the lake the reads connected, so the commit reuses its catalog
+            out.push(Arc::new(IcebergPending {
+                lake: self.lakes.of(lake).clone(),
+                batches: IcebergBatches::new(),
+                parts: parts.clone(),
+            }));
+        }
+        out
     }
 }
 
@@ -1294,8 +1348,11 @@ mod tests {
         assert_eq!(e.type_of("crm.Price").unwrap().soft_window_ms, Some(5));
         assert_eq!(e.type_of("crm.Customer").unwrap().soft_window_ms, None);
         assert_eq!(e.attempts, 1);
-        assert_eq!(e.store_names().collect::<Vec<_>>(), ["lake", "pg"]);
-        assert_eq!(format!("{:?}", e.participants()).matches("lake").count(), 1);
+        let participants = e.participants();
+        assert_eq!(
+            participants.iter().map(|(n, _)| n).collect::<Vec<_>>(),
+            ["lake", "pg"]
+        );
     }
 
     #[test]
@@ -1321,6 +1378,82 @@ mod tests {
         assert_eq!(
             t.values(&[v])[0][0],
             ("amount".to_owned(), RowValue::Decimal("1".into()))
+        );
+    }
+
+    #[test]
+    fn a_refused_part_keeps_the_store_error() {
+        use std::error::Error as _;
+        let part = SchemaPart {
+            store: "pg".into(),
+            kind: StoreKind::Postgres,
+            table: "crm_customer".into(),
+            fields: vec![rhizodat_core::schema::SchemaField {
+                name: "name".into(),
+                field_type: "varchar".into(),
+                ref_type: None,
+                vector: None,
+            }],
+        };
+        let error = bind("crm.Customer", &part, &pg("pg")).err().unwrap();
+        assert!(matches!(&error, EntityError::Part { .. }), "{error}");
+        let source = error.source().unwrap();
+        assert!(
+            source
+                .downcast_ref::<rhizodat_postgres::ConfigError>()
+                .is_some()
+        );
+        assert!(error.to_string().contains("varchar"), "{error}");
+    }
+
+    #[test]
+    fn a_value_the_store_refuses_keeps_its_error() {
+        use std::error::Error as _;
+        let e = entities(vec![pg("pg"), lake("lake")]).unwrap();
+        let t = e.type_of("crm.Customer").unwrap();
+        let mut unit = Unit::new(&e);
+        let list = vec![("name".to_owned(), RowValue::List(vec![RowValue::Int(1)]))];
+        let error = unit
+            .write(t, Uuid::nil(), &[list, Vec::new()], None, false)
+            .unwrap_err();
+        assert!(
+            matches!(&error, EntityError::Value { type_name, .. } if type_name == "crm.Customer")
+        );
+        assert!(error.source().is_some());
+        // nothing half-written for the part that refused
+        assert!(unit.own(&t.parts[0], Uuid::nil()).is_none());
+    }
+
+    #[test]
+    fn commit_errors_chain_their_cause() {
+        use std::error::Error as _;
+        let error = EntityError::Commit(UnitError::Commit(CommitError::Aborted {
+            dat_txn: Uuid::nil(),
+            retryable: false,
+            cause: Box::new(VersionConflict {
+                type_name: "t".into(),
+                dat_id: Uuid::nil(),
+                expected: 1,
+                actual: None,
+            }),
+        }));
+        let unit = error.source().unwrap();
+        let commit = unit.source().unwrap();
+        assert!(
+            commit
+                .source()
+                .unwrap()
+                .downcast_ref::<VersionConflict>()
+                .is_some()
+        );
+        let internal =
+            EntityError::Internal(Box::new(rhizodat_core::clock::ClockError::OutOfRange(-1)));
+        assert!(
+            internal
+                .source()
+                .unwrap()
+                .downcast_ref::<rhizodat_core::clock::ClockError>()
+                .is_some()
         );
     }
 }

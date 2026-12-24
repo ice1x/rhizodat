@@ -8,36 +8,10 @@
 #![allow(clippy::too_many_lines, clippy::many_single_char_names)]
 
 use std::ffi::{CStr, CString, c_char};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::ptr;
-use std::time::Duration;
 
 use rhizodat_ffi::*;
 use serde_json::{Value, json};
-
-/// The DSN in `var`, else `.env.test`'s when `port` on localhost answers.
-fn dsn(var: &str, port: u16) -> Option<String> {
-    if let Ok(dsn) = std::env::var(var) {
-        return Some(dsn);
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let dsn = std::fs::read_to_string(path)
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix(&format!("{var}=")))?
-        .to_owned();
-    let up = ("127.0.0.1", port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok());
-    if up {
-        Some(dsn)
-    } else {
-        eprintln!("skipped: {var} from .env.test is not running (docker compose up -d --wait)");
-        None
-    }
-}
 
 fn c(text: &str) -> CString {
     CString::new(text).unwrap()
@@ -129,7 +103,7 @@ fn cypher(store: *mut RhizodatDrevoStore, query: &str, params: Option<Value>) ->
 
 #[test]
 fn clickhouse_execute_returns_typed_rows() {
-    let Some(dsn) = dsn("RHIZODAT_TEST_CLICKHOUSE_DSN", 58123) else {
+    let Some(dsn) = rhizodat_testenv::dsn("RHIZODAT_TEST_CLICKHOUSE_DSN") else {
         return;
     };
     let store = clickhouse(&dsn, &format!("metrics_{}", suffix()));
@@ -165,7 +139,7 @@ fn clickhouse_execute_returns_typed_rows() {
 
 #[test]
 fn drevo_execute_binds_and_returns_columns_in_name_order() {
-    let Some(dsn) = dsn("RHIZODAT_TEST_DREVO_BOLT", 57687) else {
+    let Some(dsn) = rhizodat_testenv::dsn("RHIZODAT_TEST_DREVO_BOLT") else {
         return;
     };
     let store = drevo(&dsn, &format!("graph_{}", suffix()));
@@ -183,9 +157,9 @@ fn drevo_execute_binds_and_returns_columns_in_name_order() {
 #[test]
 fn one_meta_transaction_over_postgres_clickhouse_and_drevo() {
     let (Some(pg), Some(ch), Some(graph)) = (
-        dsn("RHIZODAT_TEST_PG_DSN", 55440),
-        dsn("RHIZODAT_TEST_CLICKHOUSE_DSN", 58123),
-        dsn("RHIZODAT_TEST_DREVO_BOLT", 57687),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN"),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_CLICKHOUSE_DSN"),
+        rhizodat_testenv::dsn("RHIZODAT_TEST_DREVO_BOLT"),
     ) else {
         return;
     };
@@ -332,7 +306,7 @@ fn one_meta_transaction_over_postgres_clickhouse_and_drevo() {
 
 #[test]
 fn a_drevo_journal_opens_and_a_bad_label_is_refused() {
-    let Some(graph) = dsn("RHIZODAT_TEST_DREVO_BOLT", 57687) else {
+    let Some(graph) = rhizodat_testenv::dsn("RHIZODAT_TEST_DREVO_BOLT") else {
         return;
     };
     let g = c(&graph);
@@ -353,7 +327,7 @@ fn a_drevo_journal_opens_and_a_bad_label_is_refused() {
 
 #[test]
 fn bad_inserts_and_parameters_are_refused() {
-    let Some(ch) = dsn("RHIZODAT_TEST_CLICKHOUSE_DSN", 58123) else {
+    let Some(ch) = rhizodat_testenv::dsn("RHIZODAT_TEST_CLICKHOUSE_DSN") else {
         return;
     };
     let metrics = clickhouse(&ch, &format!("metrics_{}", suffix()));
@@ -389,7 +363,7 @@ fn bad_inserts_and_parameters_are_refused() {
 
 #[test]
 fn drevo_entity_parts_are_written_in_a_unit_and_read_by_known_time() {
-    let Some(dsn) = dsn("RHIZODAT_TEST_DREVO_BOLT", 57687) else {
+    let Some(dsn) = rhizodat_testenv::dsn("RHIZODAT_TEST_DREVO_BOLT") else {
         return;
     };
     let store = drevo(&dsn, "graph");
@@ -527,7 +501,7 @@ fn drevo_entity_parts_are_written_in_a_unit_and_read_by_known_time() {
 
 #[test]
 fn clickhouse_entity_parts_are_written_in_a_unit_and_read_by_known_time() {
-    let Some(dsn) = dsn("RHIZODAT_TEST_CLICKHOUSE_DSN", 58123) else {
+    let Some(dsn) = rhizodat_testenv::dsn("RHIZODAT_TEST_CLICKHOUSE_DSN") else {
         return;
     };
     let store = clickhouse(&dsn, "metrics");

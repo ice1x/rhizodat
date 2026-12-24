@@ -4,36 +4,13 @@
 //! `.env.test` (skipped with a hint when nothing listens).
 
 use std::ffi::{CStr, CString, c_char};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::ptr;
-use std::time::Duration;
 
 use rhizodat_ffi::*;
 use serde_json::{Value, json};
 
 fn pg_dsn() -> Option<String> {
-    if let Ok(dsn) = std::env::var("RHIZODAT_TEST_PG_DSN") {
-        return Some(dsn);
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let dsn = std::fs::read_to_string(path)
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix("RHIZODAT_TEST_PG_DSN="))?
-        .to_owned();
-    let up = ("127.0.0.1", 55440)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok());
-    if up {
-        Some(dsn)
-    } else {
-        eprintln!(
-            "skipped: PostgreSQL from .env.test is not running (docker compose up -d --wait)"
-        );
-        None
-    }
+    rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN")
 }
 
 fn c(text: &str) -> CString {

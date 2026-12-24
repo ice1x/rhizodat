@@ -16,6 +16,7 @@ pub mod config;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -30,10 +31,11 @@ use rhizodat_clickhouse::ClickHouseStore;
 use rhizodat_core::clock::HybridLogicalClock;
 use rhizodat_core::coordinator::{CommitError, Outcome};
 use rhizodat_core::document::UnitDocument;
-use rhizodat_core::journal::Journal;
-use rhizodat_core::recovery::{Recovery, RecoveryReport};
-use rhizodat_core::rows::{RowValue, encode_value};
-use rhizodat_core::schema::{EntitySchema, StoreKind};
+use rhizodat_core::journal::{Journal, JournalError};
+use rhizodat_core::recovery::{InvalidRecovery, Recovery, RecoveryReport};
+use rhizodat_core::rows::to_json;
+use rhizodat_core::schema::{EntitySchema, SchemaError, StoreKind};
+use rhizodat_core::store::BoxError;
 use rhizodat_drevo::DrevoStore;
 use rhizodat_postgres::{PostgresJournal, PostgresStore};
 use rhizodat_units::UnitError;
@@ -52,8 +54,8 @@ const RECOVERY_BATCH: usize = 100;
 
 /// Request outcomes and recovery, counted for `/metrics`.
 #[derive(Debug, Default)]
-pub struct Metrics {
-    units: [AtomicU64; OUTCOMES.len()],
+struct Metrics {
+    units: [AtomicU64; UnitOutcome::ALL.len()],
     recovery_runs: AtomicU64,
     recovery_errors: AtomicU64,
     recovery_aborted: AtomicU64,
@@ -62,23 +64,53 @@ pub struct Metrics {
     recovery_stuck: AtomicU64,
 }
 
-/// The outcomes of `POST /v1/units`, as `/metrics` labels them.
-const OUTCOMES: [&str; 8] = [
-    "committed",
-    "pending",
-    "conflict",
-    "refused",
-    "invalid_document",
-    "unavailable",
-    "aborted",
-    "in_doubt",
-];
+/// The outcomes of `POST /v1/units`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnitOutcome {
+    Committed,
+    Pending,
+    Conflict,
+    Refused,
+    InvalidDocument,
+    Unavailable,
+    Aborted,
+    InDoubt,
+    Internal,
+}
+
+impl UnitOutcome {
+    const ALL: [Self; 9] = [
+        Self::Committed,
+        Self::Pending,
+        Self::Conflict,
+        Self::Refused,
+        Self::InvalidDocument,
+        Self::Unavailable,
+        Self::Aborted,
+        Self::InDoubt,
+        Self::Internal,
+    ];
+
+    /// The `/metrics` label.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Committed => "committed",
+            Self::Pending => "pending",
+            Self::Conflict => "conflict",
+            Self::Refused => "refused",
+            Self::InvalidDocument => "invalid_document",
+            Self::Unavailable => "unavailable",
+            Self::Aborted => "aborted",
+            Self::InDoubt => "in_doubt",
+            Self::Internal => "internal",
+        }
+    }
+}
 
 impl Metrics {
-    fn count(&self, outcome: &str) {
-        if let Some(i) = OUTCOMES.iter().position(|o| *o == outcome) {
-            self.units[i].fetch_add(1, Ordering::Relaxed);
-        }
+    fn count(&self, outcome: UnitOutcome) {
+        // `ALL` lists every variant in declaration order
+        self.units[outcome as usize].fetch_add(1, Ordering::Relaxed);
     }
 
     fn recovered(&self, report: &RecoveryReport) {
@@ -96,15 +128,16 @@ impl Metrics {
     }
 
     /// The Prometheus text exposition.
-    #[must_use]
-    pub fn render(&self) -> String {
+    fn render(&self) -> String {
         let mut out = String::from(
             "# HELP rhizodat_units_total Units of Work by outcome.\n# TYPE rhizodat_units_total counter\n",
         );
-        for (outcome, n) in OUTCOMES.iter().zip(&self.units) {
+        // writing into a String cannot fail: the fmt::Result is always Ok
+        for (outcome, n) in UnitOutcome::ALL.iter().zip(&self.units) {
             let _ = writeln!(
                 out,
-                "rhizodat_units_total{{outcome=\"{outcome}\"}} {}",
+                "rhizodat_units_total{{outcome=\"{}\"}} {}",
+                outcome.label(),
                 n.load(Ordering::Relaxed)
             );
         }
@@ -175,12 +208,6 @@ impl Server {
         }
     }
 
-    /// The counters.
-    #[must_use]
-    pub fn metrics(&self) -> &Metrics {
-        &self.metrics
-    }
-
     /// One recovery pass (none without a journal).
     pub async fn recover(&self) -> Option<RecoveryReport> {
         let recovery = self.recovery.as_ref()?;
@@ -204,17 +231,108 @@ impl Server {
     }
 }
 
+/// Why the server cannot start or keeps serving.
+#[derive(Debug)]
+pub enum ServerError {
+    /// The schema file cannot be read.
+    ReadSchema {
+        /// The file.
+        path: PathBuf,
+        /// The I/O error.
+        source: std::io::Error,
+    },
+    /// The schema file is not an entity schema.
+    Schema {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        source: SchemaError,
+    },
+    /// A `--store` names a store that holds no part of the schema's types.
+    UnusedStore(String),
+    /// A store refuses its DSN.
+    Store {
+        /// The store.
+        name: String,
+        /// The store's refusal.
+        source: BoxError,
+    },
+    /// Two stores or more, and no `--journal`.
+    NoJournal,
+    /// The journal cannot be opened.
+    Journal(JournalError),
+    /// The schema does not fit the stores, or a part cannot be installed.
+    Entities(EntityError),
+    /// Recovery refuses its settings.
+    Recovery(InvalidRecovery),
+    /// The address cannot be listened on.
+    Listen {
+        /// The address.
+        addr: std::net::SocketAddr,
+        /// The I/O error.
+        source: std::io::Error,
+    },
+    /// Serving stopped on an I/O error.
+    Serve(std::io::Error),
+}
+
+impl std::fmt::Display for ServerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ReadSchema { path, source } => {
+                write!(f, "cannot read {}: {source}", path.display())
+            }
+            Self::Schema { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::UnusedStore(name) => {
+                write!(f, "store {name:?} holds no part of the schema's types")
+            }
+            Self::Store { name, source } => write!(f, "store {name:?}: {source}"),
+            Self::NoJournal => {
+                f.write_str("two stores or more commit through a journal: give --journal")
+            }
+            Self::Journal(e) => write!(f, "journal: {e}"),
+            Self::Entities(e) => write!(f, "{e}"),
+            Self::Recovery(e) => write!(f, "recovery: {e}"),
+            Self::Listen { addr, source } => write!(f, "cannot listen on {addr}: {source}"),
+            Self::Serve(e) => write!(f, "serving stopped: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ServerError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::ReadSchema { source, .. } | Self::Listen { source, .. } | Self::Serve(source) => {
+                Some(source)
+            }
+            Self::Schema { source, .. } => Some(source),
+            Self::Store { source, .. } => Some(&**source),
+            Self::Journal(e) => Some(e),
+            Self::Entities(e) => Some(e),
+            Self::Recovery(e) => Some(e),
+            Self::UnusedStore(_) | Self::NoJournal => None,
+        }
+    }
+}
+
 /// The server's state from its settings: the schema file read and checked
 /// against the stores, the journal opened, the parts installed if asked.
 ///
 /// # Errors
 ///
-/// What keeps the server from starting, for the operator.
-pub async fn start(config: &Config) -> Result<Server, String> {
-    let raw = std::fs::read(&config.schema)
-        .map_err(|e| format!("cannot read {}: {e}", config.schema.display()))?;
-    let schema =
-        EntitySchema::decode(&raw).map_err(|e| format!("{}: {e}", config.schema.display()))?;
+/// What keeps the server from starting.
+pub async fn start(config: &Config) -> Result<Server, ServerError> {
+    let path = &config.schema;
+    let raw = tokio::fs::read(path)
+        .await
+        .map_err(|source| ServerError::ReadSchema {
+            path: path.clone(),
+            source,
+        })?;
+    let schema = EntitySchema::decode(&raw).map_err(|source| ServerError::Schema {
+        path: path.clone(),
+        source,
+    })?;
     let mut kinds: BTreeMap<&str, StoreKind> = BTreeMap::new();
     for t in &schema.types {
         for p in &t.parts {
@@ -225,18 +343,16 @@ pub async fn start(config: &Config) -> Result<Server, String> {
     for (name, dsn) in &config.stores {
         let kind = kinds
             .get(name.as_str())
-            .ok_or_else(|| format!("store {name:?} holds no part of the schema's types"))?;
+            .ok_or_else(|| ServerError::UnusedStore(name.clone()))?;
         stores.push(part_store(*kind, name, dsn)?);
     }
     let journal: Option<Arc<dyn Journal>> = match &config.journal {
         Some(dsn) => Some(Arc::new(
             PostgresJournal::open(dsn, None, JOURNAL_TABLE)
                 .await
-                .map_err(|e| format!("journal: {e}"))?,
+                .map_err(ServerError::Journal)?,
         )),
-        None if stores.len() > 1 => {
-            return Err("two stores or more commit through a journal: give --journal".to_owned());
-        }
+        None if stores.len() > 1 => return Err(ServerError::NoJournal),
         None => None,
     };
     let entities = Entities::new(
@@ -249,31 +365,34 @@ pub async fn start(config: &Config) -> Result<Server, String> {
             attempts: config.attempts,
         },
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(ServerError::Entities)?;
     if config.install {
-        entities.install().await.map_err(|e| e.to_string())?;
+        entities.install().await.map_err(ServerError::Entities)?;
     }
     let recovery = match journal {
         Some(journal) => Some(
             Recovery::new(journal, entities.participants(), config.stale_after_ms)
-                .map_err(|e| e.to_string())?,
+                .map_err(ServerError::Recovery)?,
         ),
         None => None,
     };
     Ok(Server::new(entities, recovery))
 }
 
-fn part_store(kind: StoreKind, name: &str, dsn: &str) -> Result<PartStore, String> {
-    let refused = |e: &dyn std::fmt::Display| format!("store {name:?}: {e}");
+fn part_store(kind: StoreKind, name: &str, dsn: &str) -> Result<PartStore, ServerError> {
+    let refused = |source: BoxError| ServerError::Store {
+        name: name.to_owned(),
+        source,
+    };
     Ok(match kind {
         StoreKind::Postgres => PartStore::Postgres(Arc::new(
-            PostgresStore::new(dsn, name, None).map_err(|e| refused(&e))?,
+            PostgresStore::new(dsn, name, None).map_err(|e| refused(e.into()))?,
         )),
         StoreKind::ClickHouse => PartStore::ClickHouse(Arc::new(
-            ClickHouseStore::new(dsn, name).map_err(|e| refused(&e))?,
+            ClickHouseStore::new(dsn, name).map_err(|e| refused(e.into()))?,
         )),
         StoreKind::Drevo => PartStore::Drevo(Arc::new(
-            DrevoStore::new(dsn, name).map_err(|e| refused(&e))?,
+            DrevoStore::new(dsn, name).map_err(|e| refused(e.into()))?,
         )),
         StoreKind::Iceberg => PartStore::Iceberg {
             dsn: dsn.into(),
@@ -301,7 +420,7 @@ pub fn router(server: Arc<Server>, max_body_bytes: usize) -> Router {
 /// # Errors
 ///
 /// When the server cannot start or listen.
-pub async fn serve(config: Config) -> Result<(), String> {
+pub async fn serve(config: Config) -> Result<(), ServerError> {
     let server = Arc::new(start(&config).await?);
     if server.recovery.is_some() {
         let background = server.clone();
@@ -315,23 +434,33 @@ pub async fn serve(config: Config) -> Result<(), String> {
     }
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
-        .map_err(|e| format!("cannot listen on {}: {e}", config.listen))?;
+        .map_err(|source| ServerError::Listen {
+            addr: config.listen,
+            source,
+        })?;
     eprintln!("rhizodat-server: listening on {}", config.listen);
     axum::serve(listener, router(server, config.max_body_bytes))
         .with_graceful_shutdown(shutdown())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(ServerError::Serve)
 }
 
 async fn shutdown() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
+    let ctrl_c = until_signal("SIGINT", tokio::signal::ctrl_c());
     #[cfg(unix)]
     let term = async {
-        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            s.recv().await;
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut s) => {
+                if s.recv().await.is_none() {
+                    // the stream ended: no SIGTERM can arrive any more
+                    std::future::pending::<()>().await;
+                }
+            }
+            Err(e) => {
+                eprintln!("rhizodat-server: cannot watch SIGTERM ({e}); stop it with SIGINT");
+                std::future::pending::<()>().await;
+            }
         }
     };
     #[cfg(not(unix))]
@@ -342,19 +471,25 @@ async fn shutdown() {
     }
 }
 
-fn reply(status: StatusCode, body: &Value) -> Response {
-    (status, axum::Json(body.clone())).into_response()
+/// Resolve when `signal` arrives. A signal that cannot be watched never
+/// resolves (and says so): it must not read as the signal itself and stop
+/// the server.
+async fn until_signal(name: &str, signal: impl Future<Output = std::io::Result<()>>) {
+    if let Err(e) = signal.await {
+        eprintln!("rhizodat-server: cannot watch {name} ({e}); it will not stop the server");
+        std::future::pending::<()>().await;
+    }
 }
 
-fn tagged(value: &RowValue) -> Value {
-    serde_json::from_str(&encode_value(value)).unwrap_or(Value::Null)
+fn reply(status: StatusCode, body: &Value) -> Response {
+    (status, axum::Json(body.clone())).into_response()
 }
 
 async fn run_unit(State(server): State<Arc<Server>>, body: Bytes) -> Response {
     let (status, outcome, body) = match UnitDocument::decode(&body) {
         Err(e) => (
             StatusCode::BAD_REQUEST,
-            "invalid_document",
+            UnitOutcome::InvalidDocument,
             json!({"error": "invalid_document", "message": e.to_string()}),
         ),
         Ok(doc) => match server.entities.run(&doc).await {
@@ -363,7 +498,7 @@ async fn run_unit(State(server): State<Arc<Server>>, body: Bytes) -> Response {
                 dat_tx_time,
             }) => (
                 StatusCode::OK,
-                "committed",
+                UnitOutcome::Committed,
                 json!({"status": "committed", "dat_txn": dat_txn.to_string(), "dat_tx_time": dat_tx_time}),
             ),
             Ok(Outcome::Pending {
@@ -372,7 +507,7 @@ async fn run_unit(State(server): State<Arc<Server>>, body: Bytes) -> Response {
                 ..
             }) => (
                 StatusCode::ACCEPTED,
-                "pending",
+                UnitOutcome::Pending,
                 json!({"status": "pending", "dat_txn": dat_txn.to_string(), "dat_tx_time": dat_tx_time}),
             ),
             Err(e) => refusal(&e),
@@ -383,24 +518,28 @@ async fn run_unit(State(server): State<Arc<Server>>, body: Bytes) -> Response {
 }
 
 /// An entity error as a status, a `/metrics` outcome and a JSON body.
-fn refusal(e: &EntityError) -> (StatusCode, &'static str, Value) {
+fn refusal(e: &EntityError) -> (StatusCode, UnitOutcome, Value) {
     let message = e.to_string();
     let refused = |error: &str| {
         (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "refused",
+            UnitOutcome::Refused,
             json!({"error": error, "message": message}),
         )
     };
     match e {
         EntityError::Conflict(c) => (
             StatusCode::CONFLICT,
-            "conflict",
+            UnitOutcome::Conflict,
             json!({"error": "version_conflict", "message": message, "conflict": {
                 "type": c.type_name, "dat_id": c.dat_id.to_string(),
                 "expected": c.expected, "actual": c.actual}}),
         ),
-        EntityError::Invalid(_) | EntityError::Schema(_) => refused("invalid"),
+        EntityError::UnknownType(_)
+        | EntityError::Invalid(_)
+        | EntityError::Value { .. }
+        | EntityError::Schema(_)
+        | EntityError::Part { .. } => refused("invalid"),
         EntityError::Exists(_) => refused("exists"),
         EntityError::NotFound(_) => refused("not_found"),
         EntityError::NotRestorable(_) => refused("not_restorable"),
@@ -412,19 +551,24 @@ fn refusal(e: &EntityError) -> (StatusCode, &'static str, Value) {
             }),
         ) => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "unavailable",
+            UnitOutcome::Unavailable,
             json!({"error": "unavailable", "message": message, "retryable": true}),
         ),
         EntityError::Commit(UnitError::Commit(CommitError::InDoubt { dat_txn, .. })) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            "in_doubt",
+            UnitOutcome::InDoubt,
             json!({"error": "in_doubt", "message": message, "dat_txn": dat_txn.to_string()}),
+        ),
+        EntityError::Internal(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            UnitOutcome::Internal,
+            json!({"error": "internal", "message": message, "retryable": true}),
         ),
         EntityError::Commit(UnitError::Commit(
             CommitError::Aborted { .. } | CommitError::Invalid(_),
         )) => (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "aborted",
+            UnitOutcome::Aborted,
             json!({"error": "aborted", "message": message, "retryable": false}),
         ),
     }
@@ -440,7 +584,7 @@ fn entity_json(type_name: &str, entity: &Entity) -> Value {
     let fields: serde_json::Map<String, Value> = entity
         .fields
         .iter()
-        .map(|(name, value)| (name.clone(), tagged(value)))
+        .map(|(name, value)| (name.clone(), to_json(value)))
         .collect();
     json!({"type": type_name, "dat_id": entity.dat_id.to_string(),
            "dat_version": entity.dat_version, "created": entity.created,
@@ -464,9 +608,9 @@ async fn get_entity(
             StatusCode::NOT_FOUND,
             &json!({"error": "not_found", "message": format!("{type_name} {dat_id}")}),
         ),
-        Err(EntityError::Invalid(m)) => reply(
+        Err(e @ EntityError::UnknownType(_)) => reply(
             StatusCode::NOT_FOUND,
-            &json!({"error": "unknown_type", "message": m}),
+            &json!({"error": "unknown_type", "message": e.to_string()}),
         ),
         Err(e) => reply(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -493,6 +637,16 @@ mod tests {
         let id = Uuid::nil();
         let cases = [
             (EntityError::Invalid("x".into()), 422, "invalid"),
+            (EntityError::UnknownType("x".into()), 422, "invalid"),
+            (
+                EntityError::Value {
+                    type_name: "t".into(),
+                    source: "list".into(),
+                },
+                422,
+                "invalid",
+            ),
+            (EntityError::Internal("clock".into()), 500, "internal"),
             (EntityError::Schema("x".into()), 422, "invalid"),
             (EntityError::Exists("x".into()), 422, "exists"),
             (EntityError::NotFound("x".into()), 422, "not_found"),
@@ -554,9 +708,9 @@ mod tests {
     #[test]
     fn metrics_render_every_outcome() {
         let m = Metrics::default();
-        m.count("conflict");
-        m.count("conflict");
-        m.count("no such outcome");
+        m.count(UnitOutcome::Conflict);
+        m.count(UnitOutcome::Conflict);
+        m.count(UnitOutcome::Internal);
         m.recovered(&RecoveryReport {
             aborted: vec![Uuid::nil()],
             stuck: vec![Uuid::nil(), Uuid::nil()],
@@ -565,17 +719,55 @@ mod tests {
         let text = m.render();
         assert!(text.contains("rhizodat_units_total{outcome=\"conflict\"} 2\n"));
         assert!(text.contains("rhizodat_units_total{outcome=\"committed\"} 0\n"));
+        assert!(text.contains("rhizodat_units_total{outcome=\"internal\"} 1\n"));
+        for (i, outcome) in UnitOutcome::ALL.iter().enumerate() {
+            assert_eq!(*outcome as usize, i, "ALL is in declaration order");
+        }
         assert!(text.contains("rhizodat_recovery_runs_total 1\n"));
         assert!(text.contains("rhizodat_recovery_aborted_total 1\n"));
         assert!(text.contains("rhizodat_recovery_stuck 2\n"));
     }
 
     #[test]
-    fn values_are_tagged() {
-        assert_eq!(tagged(&RowValue::Int(3)), json!(3));
+    fn entities_have_tagged_fields() {
+        use rhizodat_core::rows::RowValue;
+        let entity = Entity {
+            dat_id: Uuid::nil(),
+            dat_version: Some(7),
+            created: Some(3),
+            deleted: false,
+            fields: vec![
+                ("n".into(), RowValue::Int(3)),
+                ("d".into(), RowValue::Date("2026-12-14".into())),
+            ],
+        };
+        let body = entity_json("t.T", &entity);
         assert_eq!(
-            tagged(&RowValue::Date("2026-12-14".into())),
-            json!({"$": "date", "v": "2026-12-14"})
+            body["fields"],
+            json!({"n": 3, "d": {"$": "date", "v": "2026-12-14"}})
+        );
+        assert_eq!(
+            (&body["dat_version"], &body["created"]),
+            (&json!(7), &json!(3))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_signal_that_cannot_be_watched_does_not_stop_the_server() {
+        let failed = until_signal("SIGTEST", async {
+            Err(std::io::Error::other("no handler"))
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3600), failed)
+                .await
+                .is_err(),
+            "a failed registration must not read as the signal"
+        );
+        let arrived = until_signal("SIGTEST", async { Ok(()) });
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), arrived)
+                .await
+                .is_ok()
         );
     }
 }

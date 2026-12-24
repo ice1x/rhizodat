@@ -3878,6 +3878,7 @@ dependencies = [
  "clickhouse",
  "rhizodat-core",
  "rhizodat-postgres",
+ "rhizodat-testenv",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -3925,6 +3926,7 @@ dependencies = [
  "neo4rs",
  "rhizodat-core",
  "rhizodat-postgres",
+ "rhizodat-testenv",
  "serde",
  "tokio",
  "tokio-postgres",
@@ -3944,6 +3946,7 @@ dependencies = [
  "rhizodat-drevo",
  "rhizodat-iceberg",
  "rhizodat-postgres",
+ "rhizodat-testenv",
  "rhizodat-units",
  "serde",
  "serde_json",
@@ -3971,6 +3974,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rhizodat-core",
  "rhizodat-postgres",
+ "rhizodat-testenv",
  "serde_json",
  "tempfile",
  "tokio",
@@ -3985,6 +3989,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "rhizodat-core",
+ "rhizodat-testenv",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -4024,6 +4029,7 @@ dependencies = [
  "rhizodat-core",
  "rhizodat-drevo",
  "rhizodat-postgres",
+ "rhizodat-testenv",
  "rhizodat-units",
  "serde",
  "serde_json",
@@ -4031,6 +4037,10 @@ dependencies = [
  "tower",
  "uuid",
 ]
+
+[[package]]
+name = "rhizodat-testenv"
+version = "0.0.0"
 
 [[package]]
 name = "rhizodat-units"
@@ -4043,6 +4053,7 @@ dependencies = [
  "rhizodat-drevo",
  "rhizodat-iceberg",
  "rhizodat-postgres",
+ "rhizodat-testenv",
  "serde_json",
  "tokio",
  "tokio-postgres",
