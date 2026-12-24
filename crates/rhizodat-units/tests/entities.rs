@@ -373,7 +373,7 @@ async fn a_document_is_one_meta_transaction() {
     let unknown = json!([{"op": "add", "type": "crm.Nope", "dat_id": a.to_string(), "fields": {}}]);
     assert!(matches!(
         run(&entities, &unknown).await,
-        Err(EntityError::Invalid(_))
+        Err(EntityError::UnknownType(t)) if t == "crm.Nope"
     ));
     let execute = json!([{"op": "execute", "store": "pg", "statement": "SELECT 1"}]);
     assert!(
