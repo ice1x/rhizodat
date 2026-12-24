@@ -32,6 +32,7 @@ tokio-postgres = "0.7"
 uuid = "1"
 
 [dev-dependencies]
+rhizodat-testenv = { path = "../rhizodat-testenv" }
 # The header in include/rhizodat.h is generated from this crate; a test regenerates
 # it and fails when the checked-in copy is stale.
 cbindgen = { version = "0.29", default-features = false }

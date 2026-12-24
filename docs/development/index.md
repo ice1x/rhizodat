@@ -15,7 +15,9 @@ docker compose down
 The tests read store DSNs from the environment, else from `.env.test`. A DSN from
 `.env.test` whose store is not running skips that store's tests with a hint; a
 DSN set in the environment is used as is, so a store that is down fails the run
-(CI exports `.env.test` for that reason). Point the tests at other stores with
+(CI exports `.env.test` for that reason). A skipped test shows as passed, so
+run local checks with `RHIZODAT_REQUIRE_SERVICES=1`: the Rust tests then fail
+instead of skipping (as they do when `CI` is set). Point the tests at other stores with
 `RHIZODAT_TEST_PG_DSN`, `RHIZODAT_TEST_DREVO_BOLT`,
 `RHIZODAT_TEST_CLICKHOUSE_DSN`, `RHIZODAT_TEST_ICEBERG_REST_DSN` and
 `RHIZODAT_TEST_TOXIPROXY`. The drevo server must be

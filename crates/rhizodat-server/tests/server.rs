@@ -8,10 +8,8 @@
 // One test walks a whole session of requests against one server.
 #![allow(clippy::too_many_lines)]
 
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -19,33 +17,13 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rhizodat_core::identity::IdGenerator;
 use rhizodat_postgres::PostgresStore;
-use rhizodat_server::{Config, Server, router, start};
+use rhizodat_server::{Config, Server, ServerError, router, start};
+use rhizodat_units::entities::EntityError;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 fn pg_dsn() -> Option<String> {
-    if let Ok(dsn) = std::env::var("RHIZODAT_TEST_PG_DSN") {
-        return Some(dsn);
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let dsn = std::fs::read_to_string(path)
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix("RHIZODAT_TEST_PG_DSN="))?
-        .to_owned();
-    let up = ("127.0.0.1", 55440)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok());
-    if up {
-        Some(dsn)
-    } else {
-        eprintln!(
-            "skipped: PostgreSQL from .env.test is not running (docker compose up -d --wait)"
-        );
-        None
-    }
+    rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN")
 }
 
 fn suffix() -> String {
@@ -330,7 +308,7 @@ async fn two_stores_commit_through_the_journal_and_recover() {
         args
     };
     let refused = start(&config(&args(false))).await.err().unwrap();
-    assert!(refused.contains("--journal"), "{refused}");
+    assert!(matches!(refused, ServerError::NoJournal), "{refused}");
 
     let server: Arc<Server> = Arc::new(start(&config(&args(true))).await.unwrap());
     let app = router(server.clone(), 1 << 20);
@@ -359,11 +337,12 @@ async fn two_stores_commit_through_the_journal_and_recover() {
         report.aborted.is_empty() && report.stuck.is_empty(),
         "{report:?}"
     );
+    let (_, Value::String(metrics)) = call(&app, "GET", "/metrics", None).await else {
+        panic!("metrics are text")
+    };
     assert!(
-        server
-            .metrics()
-            .render()
-            .contains("rhizodat_recovery_runs_total 1\n")
+        metrics.contains("rhizodat_recovery_runs_total 1\n"),
+        "{metrics}"
     );
     f.drop().await;
 }
@@ -382,7 +361,11 @@ async fn start_refuses_what_cannot_run() {
     .await
     .err()
     .unwrap();
-    assert!(error.contains("cannot read"), "{error}");
+    assert!(
+        matches!(&error, ServerError::ReadSchema { path, source }
+            if *path == missing && source.kind() == std::io::ErrorKind::NotFound),
+        "{error}"
+    );
 
     let bad = dir.join("bad.json");
     std::fs::write(&bad, "{\"v\": 2}").unwrap();
@@ -395,13 +378,16 @@ async fn start_refuses_what_cannot_run() {
     .await
     .err()
     .unwrap();
-    assert!(error.contains("bad.json"), "{error}");
+    assert!(
+        matches!(&error, ServerError::Schema { path, .. } if *path == bad),
+        "{error}"
+    );
 
     let good = dir.join("schema.json");
     std::fs::write(&good, customers().to_string()).unwrap();
-    for (store, message) in [
-        ("other=postgresql://u@127.0.0.1:1/db", "holds no part"),
-        ("pg=not a dsn", "store \"pg\""),
+    for (store, expected) in [
+        ("other=postgresql://u@127.0.0.1:1/db", "unused"),
+        ("pg=not a dsn", "refused"),
     ] {
         let error = start(&config(&[
             "--schema".into(),
@@ -412,20 +398,40 @@ async fn start_refuses_what_cannot_run() {
         .await
         .err()
         .unwrap();
-        assert!(error.contains(message), "{store}: {error}");
+        match (expected, &error) {
+            ("unused", ServerError::UnusedStore(name)) => assert_eq!(name, "other"),
+            ("refused", ServerError::Store { name, source }) => {
+                assert_eq!(name, "pg");
+                assert!(
+                    source
+                        .downcast_ref::<rhizodat_postgres::ConfigError>()
+                        .is_some()
+                );
+            }
+            _ => panic!("{store}: {error:?}"),
+        }
     }
-    // a schema store without a DSN: the entities refuse it
+    // a store of the schema without a --store: the entities refuse to start
+    let two = dir.join("two.json");
+    let mut schema = customers();
+    schema["types"][0]["parts"].as_array_mut().unwrap().push(
+        json!({"store": "lake", "kind": "iceberg", "table": "dat.crm_customer",
+                     "fields": [{"name": "region", "type": "string"}]}),
+    );
+    std::fs::write(&two, schema.to_string()).unwrap();
     let error = start(&config(&[
         "--schema".into(),
-        good.display().to_string(),
+        two.display().to_string(),
         "--store".into(),
         "pg=postgresql://u@127.0.0.1:1/db".into(),
-        "--store".into(),
-        "other=postgresql://u@127.0.0.1:1/db".into(),
     ]))
     .await
     .err()
     .unwrap();
-    assert!(error.contains("holds no part"), "{error}");
+    assert!(
+        matches!(&error, ServerError::Entities(EntityError::Schema(m)) if m.contains("no store \"lake\"")),
+        "{error}"
+    );
+    // best-effort cleanup of a temp dir: a leftover changes no result
     let _ = std::fs::remove_dir_all(&dir);
 }

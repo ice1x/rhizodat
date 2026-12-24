@@ -8,9 +8,7 @@
 //! with `SQLITE_BUSY`, so tests take turns on it ([`REST`]).
 
 use std::collections::HashMap;
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
 
 use arrow_array::{
     Array, ArrayRef, BooleanArray, Decimal128Array, FixedSizeBinaryArray, Int64Array, RecordBatch,
@@ -21,7 +19,6 @@ use iceberg::io::LocalFsStorageFactory;
 use iceberg::memory::{MEMORY_CATALOG_WAREHOUSE, MemoryCatalogBuilder};
 use iceberg::spec::{NestedField, PrimitiveType, Schema, Type};
 use iceberg::{Catalog, CatalogBuilder, NamespaceIdent, TableCreation, TableIdent};
-use rhizodat_core::adapter::Adapter;
 use rhizodat_core::clock::HybridLogicalClock;
 use rhizodat_core::coordinator::{Coordinator, Outcome};
 use rhizodat_core::gid::gid_for;
@@ -42,38 +39,6 @@ const TS: i64 = 1_760_000_000_000 << 16;
 
 /// One test at a time on the REST catalog.
 static REST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn env_test(key: &str) -> Option<String> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let text = std::fs::read_to_string(path).ok()?;
-    let prefix = format!("{key}=");
-    text.lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| l.strip_prefix(&prefix))
-        .map(str::to_owned)
-}
-
-/// The DSN under `key` (of `adapter`'s store), or `None` (skip) when it comes from `.env.test` and nothing listens.
-fn dsn(key: &str, adapter: &Adapter) -> Option<String> {
-    if let Ok(dsn) = std::env::var(key) {
-        return Some(dsn);
-    }
-    let dsn = env_test(key)?;
-    let parsed = adapter.parse(&dsn).expect("a valid DSN in .env.test");
-    let addr = (
-        parsed.host().unwrap_or("127.0.0.1"),
-        parsed.port().unwrap_or(0),
-    )
-        .to_socket_addrs()
-        .ok()?
-        .next()?;
-    if TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok() {
-        Some(dsn)
-    } else {
-        eprintln!("skipped: {key} from .env.test is not running (docker compose up -d --wait)");
-        None
-    }
-}
 
 fn new_id() -> Uuid {
     IdGenerator::new().generate().unwrap()
@@ -169,7 +134,7 @@ impl Lake {
     }
 
     async fn rest() -> Option<Self> {
-        let dsn = dsn("RHIZODAT_TEST_ICEBERG_REST_DSN", &rhizodat_iceberg::ADAPTER)?;
+        let dsn = rhizodat_testenv::dsn("RHIZODAT_TEST_ICEBERG_REST_DSN")?;
         let store = IcebergStore::connect(&dsn, "lake").await.unwrap();
         Some(Self::setup(store, None).await)
     }
@@ -959,7 +924,7 @@ struct Erp {
 
 impl Erp {
     async fn new() -> Option<Self> {
-        let pg_dsn = dsn("RHIZODAT_TEST_PG_DSN", &rhizodat_postgres::ADAPTER)?;
+        let pg_dsn = rhizodat_testenv::dsn("RHIZODAT_TEST_PG_DSN")?;
         let turn = REST.lock().await;
         let lake = Lake::rest().await?;
         let (admin, conn) = tokio_postgres::connect(&pg_dsn, tokio_postgres::NoTls)
@@ -1102,7 +1067,7 @@ async fn sales_left_uncommitted_by_a_crash_are_committed_by_recovery() {
     )
     .unwrap();
     let lake = IcebergStore::connect(
-        &dsn("RHIZODAT_TEST_ICEBERG_REST_DSN", &rhizodat_iceberg::ADAPTER).unwrap(),
+        &rhizodat_testenv::dsn("RHIZODAT_TEST_ICEBERG_REST_DSN").unwrap(),
         "lake",
     )
     .await

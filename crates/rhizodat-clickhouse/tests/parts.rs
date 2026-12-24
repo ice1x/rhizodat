@@ -6,9 +6,6 @@
 //! (skipped with a hint when that server is not running). Each test works in
 //! its own database, dropped afterwards.
 
-use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
-
 use clickhouse::Client;
 use rhizodat_clickhouse::ClickHouseStore;
 use rhizodat_clickhouse::parts::{ChColumn, ClickHousePartSpec, ClickHouseParts, PartVersion};
@@ -18,33 +15,7 @@ use rhizodat_core::store::Branch;
 use uuid::Uuid;
 
 fn server() -> Option<String> {
-    if let Ok(dsn) = std::env::var("RHIZODAT_TEST_CLICKHOUSE_DSN") {
-        return Some(dsn);
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env.test");
-    let dsn = std::fs::read_to_string(path)
-        .ok()?
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| l.strip_prefix("RHIZODAT_TEST_CLICKHOUSE_DSN="))
-        .map(str::to_owned)?;
-    let parsed = rhizodat_clickhouse::ADAPTER.parse(&dsn).ok()?;
-    let up = (
-        parsed.host().unwrap_or("127.0.0.1"),
-        parsed.port().unwrap_or(8123),
-    )
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok());
-    if up {
-        Some(dsn)
-    } else {
-        eprintln!(
-            "skipped: ClickHouse from .env.test is not running (docker compose up -d --wait)"
-        );
-        None
-    }
+    rhizodat_testenv::dsn("RHIZODAT_TEST_CLICKHOUSE_DSN")
 }
 
 fn new_id() -> Uuid {

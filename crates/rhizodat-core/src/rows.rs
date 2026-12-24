@@ -241,6 +241,13 @@ pub(crate) fn decode(value: &Json) -> Result<RowValue, RowsError> {
     })
 }
 
+/// One value as tagged JSON, the payloads' form (`{"$": "date", "v": ...}` for
+/// what JSON has no type for), for a caller that embeds it in its own JSON.
+#[must_use]
+pub fn to_json(value: &RowValue) -> Json {
+    encode(value)
+}
+
 /// One value as tagged JSON text, like a payload's values (for JSON columns:
 /// the port of `rhizodat.core.rows.encode_value`).
 #[must_use]
@@ -315,6 +322,13 @@ pub fn decode_batches(raw: &[u8]) -> Result<Vec<Batch>, RowsError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn to_json_is_the_tagged_form_of_encode_value() {
+        let value = RowValue::Date("2026-12-24".into());
+        assert_eq!(to_json(&value), json!({"$": "date", "v": "2026-12-24"}));
+        assert_eq!(to_json(&value).to_string(), encode_value(&value));
+    }
+
     use super::*;
 
     #[test]

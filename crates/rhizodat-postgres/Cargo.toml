@@ -18,6 +18,7 @@ serde_json = "1"
 uuid = "1"
 
 [dev-dependencies]
+rhizodat-testenv = { path = "../rhizodat-testenv" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
