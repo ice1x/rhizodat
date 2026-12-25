@@ -227,6 +227,20 @@ schema's kind), it runs a `UnitDocument` as one meta-transaction:
 parts of one meta-transaction (read again at an older time while stores are
 still finishing one).
 
+Each store is a cargo feature of `rhizodat-units`: `postgres`, `clickhouse`,
+`iceberg` and `drevo` (with its transport, `drevo-bolt` and/or
+`drevo-embedded`). All but `drevo-embedded` are on by default. A tool that keeps its
+entities in its own embedded drevo graph builds only that store:
+
+```toml
+rhizodat-units = { git = "https://github.com/ice1x/rhizodat", default-features = false, features = ["drevo-embedded"] }
+```
+
+That build has no Bolt, PostgreSQL, ClickHouse, Iceberg or Arrow client (CI
+checks it with `cargo tree`), and `PartStore` has only its `Drevo` variant.
+A schema part of a store kind that is not built is refused when `Entities`
+is made.
+
 ## Running the server
 
 ```sh

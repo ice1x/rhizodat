@@ -9,6 +9,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
+default = ["bolt"]
+# drevo over Bolt (`drevo+bolt://`), through neo4rs.
+bolt = ["dep:neo4rs"]
 # drevo embedded in the process (`drevo:///path`, `drevo+mem://`): builds the
 # drevo engine from the pinned commit drevo-py uses.
 embedded = ["dep:drevo", "tokio/rt"]
@@ -18,7 +21,7 @@ async-trait = "0.1"
 rhizodat-core = { path = "../rhizodat-core", features = ["tokio"] }
 drevo = { git = "https://github.com/ice1x/drevo", rev = "e9dc852c82dba832a7973964c7d06b78131e6f3b", default-features = false, optional = true }
 # A release candidate (the 0.9 line is the one with Bolt 5 and typed errors); pinned exactly.
-neo4rs = "=0.9.0-rc.10"
+neo4rs = { version = "=0.9.0-rc.10", optional = true }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["sync", "time"] }
 uuid = "1"

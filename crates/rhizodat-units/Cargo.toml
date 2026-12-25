@@ -8,14 +8,24 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["postgres", "clickhouse", "drevo-bolt", "iceberg"]
+postgres = ["dep:rhizodat-postgres"]
+clickhouse = ["dep:rhizodat-clickhouse"]
+iceberg = ["dep:rhizodat-iceberg"]
+# drevo parts; pick the transport with `drevo-bolt` and/or `drevo-embedded`.
+drevo = ["dep:rhizodat-drevo"]
+drevo-bolt = ["drevo", "rhizodat-drevo/bolt"]
+drevo-embedded = ["drevo", "rhizodat-drevo/embedded"]
+
 [dependencies]
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-rhizodat-clickhouse = { path = "../rhizodat-clickhouse" }
+rhizodat-clickhouse = { path = "../rhizodat-clickhouse", optional = true }
 rhizodat-core = { path = "../rhizodat-core", features = ["tokio"] }
-rhizodat-drevo = { path = "../rhizodat-drevo" }
-rhizodat-iceberg = { path = "../rhizodat-iceberg" }
-rhizodat-postgres = { path = "../rhizodat-postgres" }
+rhizodat-drevo = { path = "../rhizodat-drevo", optional = true, default-features = false }
+rhizodat-iceberg = { path = "../rhizodat-iceberg", optional = true }
+rhizodat-postgres = { path = "../rhizodat-postgres", optional = true }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 uuid = "1"
 

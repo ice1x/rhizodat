@@ -6,6 +6,13 @@
 //! DSNs come from `RHIZODAT_TEST_*`, else `.env.test` (skipped with a hint
 //! when nothing listens there).
 
+#![cfg(all(
+    feature = "postgres",
+    feature = "clickhouse",
+    feature = "drevo-bolt",
+    feature = "iceberg"
+))]
+
 use std::sync::Arc;
 use std::time::Duration;
 

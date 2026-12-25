@@ -19,7 +19,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rhizodat_core::clock::HybridLogicalClock;
 use rhizodat_core::coordinator::{CommitError, Coordinator, Outcome};
-use rhizodat_core::journal::{BranchRecord, Journal};
+#[cfg(feature = "iceberg")]
+use rhizodat_core::journal::BranchRecord;
+use rhizodat_core::journal::Journal;
 use rhizodat_core::store::{BoxError, Branch, Participant, Participants};
 use rhizodat_core::timer::TokioTimer;
 use uuid::Uuid;
@@ -44,8 +46,10 @@ pub trait NativeStore: Send + Sync {
 }
 
 /// The PostgreSQL adapter as a native store.
+#[cfg(feature = "postgres")]
 pub struct Postgres(pub Arc<rhizodat_postgres::PostgresStore>);
 
+#[cfg(feature = "postgres")]
 #[async_trait]
 impl NativeStore for Postgres {
     fn name(&self) -> String {
@@ -71,6 +75,7 @@ impl NativeStore for Postgres {
 /// own rows: `open_branch` opens the transaction and loads the buffered rows, so
 /// they are written at stage inside the two-phase commit. The rows are cloned on
 /// open, so a retry of the whole commit opens a fresh branch with the same rows.
+#[cfg(feature = "postgres")]
 pub struct PostgresPending {
     /// The store.
     pub store: Arc<rhizodat_postgres::PostgresStore>,
@@ -80,6 +85,7 @@ pub struct PostgresPending {
     pub parts: rhizodat_postgres::parts::PostgresParts,
 }
 
+#[cfg(feature = "postgres")]
 #[async_trait]
 impl NativeStore for PostgresPending {
     fn name(&self) -> String {
@@ -107,8 +113,10 @@ impl NativeStore for PostgresPending {
 
 /// The ClickHouse adapter as a native store. Its branch is one-phase and opens
 /// without I/O (the HTTP client is lazy), so `open_branch` cannot fail.
+#[cfg(feature = "clickhouse")]
 pub struct ClickHouse(pub Arc<rhizodat_clickhouse::ClickHouseStore>);
 
+#[cfg(feature = "clickhouse")]
 #[async_trait]
 impl NativeStore for ClickHouse {
     fn name(&self) -> String {
@@ -128,6 +136,7 @@ impl NativeStore for ClickHouse {
 /// own rows, for a binding that buffers them before the commit: `open_branch`
 /// replays the inserts into a fresh branch (one-phase, no I/O), so a retry of
 /// the whole commit gets the same rows.
+#[cfg(feature = "clickhouse")]
 pub struct ClickHousePending {
     /// The store.
     pub store: Arc<rhizodat_clickhouse::ClickHouseStore>,
@@ -137,6 +146,7 @@ pub struct ClickHousePending {
     pub parts: rhizodat_clickhouse::parts::ClickHouseParts,
 }
 
+#[cfg(feature = "clickhouse")]
 #[async_trait]
 impl NativeStore for ClickHousePending {
     fn name(&self) -> String {
@@ -164,8 +174,10 @@ impl NativeStore for ClickHousePending {
 }
 
 /// The drevo adapter as a native store.
+#[cfg(feature = "drevo")]
 pub struct Drevo(pub Arc<rhizodat_drevo::DrevoStore>);
 
+#[cfg(feature = "drevo")]
 #[async_trait]
 impl NativeStore for Drevo {
     fn name(&self) -> String {
@@ -192,6 +204,7 @@ impl NativeStore for Drevo {
 /// statements, so they run at stage inside the two-phase commit. The writes are
 /// cloned on open, so a retry of the whole commit opens a fresh branch with the
 /// same statements.
+#[cfg(feature = "drevo")]
 pub struct DrevoPending {
     /// The store.
     pub store: Arc<rhizodat_drevo::DrevoStore>,
@@ -201,6 +214,7 @@ pub struct DrevoPending {
     pub parts: rhizodat_drevo::parts::DrevoParts,
 }
 
+#[cfg(feature = "drevo")]
 #[async_trait]
 impl NativeStore for DrevoPending {
     fn name(&self) -> String {
@@ -227,6 +241,7 @@ impl NativeStore for DrevoPending {
 }
 
 /// Borrow a `BoxError` as a `&dyn Error`, for a store's `is_retryable`.
+#[cfg(any(feature = "drevo", feature = "iceberg"))]
 fn error_ref(error: &BoxError) -> &(dyn Error + 'static) {
     &**error
 }
@@ -237,6 +252,7 @@ fn error_ref(error: &BoxError) -> &(dyn Error + 'static) {
 /// runtime that made it, so a native Iceberg store keeps only its DSN and each
 /// commit connects once on its own current-thread runtime, shared by the branch
 /// and the participant of that commit.
+#[cfg(feature = "iceberg")]
 #[derive(Clone)]
 pub struct IcebergLake {
     /// The catalog DSN.
@@ -247,6 +263,7 @@ pub struct IcebergLake {
     pub store: Arc<tokio::sync::OnceCell<rhizodat_iceberg::IcebergStore>>,
 }
 
+#[cfg(feature = "iceberg")]
 impl IcebergLake {
     /// A lake for one commit (not yet connected).
     #[must_use]
@@ -275,6 +292,7 @@ impl IcebergLake {
 /// so stage writes them as Parquet files and the participant appends them after
 /// the decision. The batches are cloned on open, so a retry of the whole commit
 /// opens a fresh branch with the same batches.
+#[cfg(feature = "iceberg")]
 pub struct IcebergPending {
     /// The lake, connected inside the commit.
     pub lake: IcebergLake,
@@ -284,6 +302,7 @@ pub struct IcebergPending {
     pub parts: rhizodat_iceberg::parts::IcebergParts,
 }
 
+#[cfg(feature = "iceberg")]
 #[async_trait]
 impl NativeStore for IcebergPending {
     fn name(&self) -> String {
@@ -311,8 +330,10 @@ impl NativeStore for IcebergPending {
 }
 
 /// The Iceberg participant over a lake that connects on first use.
+#[cfg(feature = "iceberg")]
 struct IcebergLakeParticipant(IcebergLake);
 
+#[cfg(feature = "iceberg")]
 #[async_trait]
 impl Participant for IcebergLakeParticipant {
     async fn finish(
