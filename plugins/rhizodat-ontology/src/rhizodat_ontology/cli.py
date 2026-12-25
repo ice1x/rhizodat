@@ -22,7 +22,7 @@ def _fail(message: str, status: int) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    from rhizodat_ontology import MODEL, ProposalError, apply, propose
+    from rhizodat_ontology import BAND, MODEL, ProposalError, apply, propose
 
     parser = argparse.ArgumentParser(prog="rhizodat-ontology", description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -30,7 +30,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("sources", nargs="+", help="table files; each is named after its file")
     p.add_argument("-o", "--output", required=True, help="where to write the proposal (JSON)")
     p.add_argument("--model", default=MODEL)
-    p.add_argument("--sample-rows", type=int, default=20)
+    p.add_argument("--sample-rows", type=int, help="rows shown per table (20; 5 with --prefilter)")
+    p.add_argument(
+        "--prefilter",
+        nargs="?",
+        const="bundled",
+        metavar="PATH",
+        help="settle the candidates the local relationship ranker is sure of (the shipped"
+        " one, or PATH); only the unclear ones go to the model",
+    )
+    p.add_argument(
+        "--band",
+        default=f"{BAND[0]},{BAND[1]}",
+        metavar="LOW,HIGH",
+        help="with --prefilter: ranker scores in between go to the model (default %(default)s)",
+    )
     a = commands.add_parser("apply", help="load the tables with the accepted relationships")
     a.add_argument("proposal", help="a reviewed proposal file")
     a.add_argument("--store", required=True, help="the graph store (RHIZODAT_STORE_<NAME>)")
@@ -38,8 +52,25 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "propose":
         sources = {Path(s).name.split(".", 1)[0]: s for s in args.sources}
+        ranker = None
+        band = BAND
+        if args.prefilter:
+            from rhizodat.ingest.relate_model import load_model
+
+            try:
+                low, high = (float(v) for v in args.band.split(","))
+                band = (low, high)
+                ranker = load_model(None if args.prefilter == "bundled" else args.prefilter)
+            except (OSError, ValueError, KeyError) as exc:
+                return _fail(f"cannot use the pre-filter: {exc}", 2)
         try:
-            proposal = propose(sources, model=args.model, sample_rows=args.sample_rows)
+            proposal = propose(
+                sources,
+                model=args.model,
+                sample_rows=args.sample_rows,
+                ranker=ranker,
+                band=band,
+            )
         except ProposalError as exc:
             return _fail(str(exc), 1)
         except ValueError as exc:
@@ -47,6 +78,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         Path(args.output).write_text(json.dumps(proposal, indent=2, ensure_ascii=False) + "\n")
         n = len(proposal["relationships"])
         print(f"{len(proposal['classes'])} classes, {n} relationships -> {args.output}")
+        if ranker is not None:
+            local = sum(1 for r in proposal["relationships"] if r["source"] != "model")
+            print(f"{local} settled by {ranker.source}, {len(proposal['rejected'])} rejected by it")
         print('review it, then set "accepted": true on the relationships to keep')
         return 0
 
