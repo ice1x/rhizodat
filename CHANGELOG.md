@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An optional ranker for inferred relationships
+  (`rhizodat.ingest.relate_model`, `rhizodat relate --rank`): scores every
+  column whose values meet a table's keys from names and values, finds
+  references named after roles and relations, and reports the features that
+  drove each score; shipped as JSON weights (`rhizodat-relate@1`), trained
+  with the new `relate-ml` extra. The name rule stays the default (#136).
 - An optional classifier for semantic column types
   (`rhizodat.ingest.semantic_model`, `--semantic-model`): names columns the
   rules leave unnamed; shipped as JSON weights (`rhizodat-semantic@1`),

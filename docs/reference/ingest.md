@@ -15,3 +15,7 @@
 ::: rhizodat.ingest.graph
 
 ::: rhizodat.ingest.relate
+
+::: rhizodat.ingest.relate_model
+
+::: rhizodat.ingest.linear

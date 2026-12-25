@@ -102,3 +102,45 @@ def test_the_cli_shows_the_references_first(
     key = f"{prefix}orders={prefix}customer_id"
     assert main(["relate", *files, "--store", "graph", "--key", key]) == 2
     assert "repeats" in capsys.readouterr().err
+
+
+def test_the_ranker_finds_references_named_after_roles(
+    dat: Rhizodat,
+    tmp_path: Path,
+    faker: Faker,
+    prefix: str,
+    drevo_bolt_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A bug tracker: bugs have an owner (a person) and votes in the people id range."""
+    monkeypatch.setenv("RHIZODAT_STORE_GRAPH", drevo_bolt_dsn)
+    people = tmp_path / f"{prefix}people.csv"
+    people.write_text("id,name\n" + "".join(f'{i},"{faker.name()}"\n' for i in range(1, 21)))
+    bugs = tmp_path / f"{prefix}bugs.csv"
+    bugs.write_text(
+        "id,owner,votes\n"
+        + "".join(
+            f"{i},{faker.random_int(1, 20)},{faker.random_int(1, 20)}\n" for i in range(1, 41)
+        )
+    )
+    files = [str(people), str(bugs)]
+    assert main(["relate", *files, "--store", "graph", "--dry-run"]) == 0
+    assert "would load 60 nodes, 0 edges" in capsys.readouterr().out, "the rule finds none"
+
+    assert main(["relate", *files, "--store", "graph", "--dry-run", "--rank"]) == 0
+    out = capsys.readouterr().out
+    owner = next(line for line in out.splitlines() if f"{prefix}bugs.owner" in line)
+    assert owner.startswith(f"+ {prefix}bugs.owner -> {prefix}people.id  40/40  score ")
+    votes = next(line for line in out.splitlines() if f"{prefix}bugs.votes" in line)
+    assert votes.startswith("- "), votes
+
+    assert main(["relate", *files, "--store", "graph", "--rank", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["edges"] == 40
+    [rel] = [r for r in report["relationships"] if r["accepted"]]
+    assert rel["source"] == "rhizodat-relate@1"
+    assert len(rel["drivers"]) == 3
+
+    assert main(["relate", *files, "--store", "graph", "--rank", str(tmp_path / "no.json")]) == 2
+    assert "cannot rank" in capsys.readouterr().err

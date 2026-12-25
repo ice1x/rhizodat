@@ -137,3 +137,31 @@ would load 450 nodes, 400 edges -> graph
   the column (`customer_id` → `customer`). All of it loads in one
   transaction. Tables are read into memory: this is for exports of
   moderate size.
+
+References named after a role (`owner`, `assignee` → `people`) or a relation
+(`parent` → the same table) escape the name rule, and one coverage threshold
+does not fit every table. `--rank` (or `rank_relationships(tables,
+load_model())`) scores every column whose values meet a table's keys
+instead, from its name and its values together (coverage, how much of the
+target it reaches, whether the values look like quantities), and says which
+features drove each score:
+
+```
+rhizodat relate people.csv bugs.csv --store graph --dry-run --rank
++ bugs.owner -> people.id  40/40  score 0.94 (role_names_people +2.9, quantity_name +2.2, target_reach +1.5)
+- bugs.owner -> bugs.id  40/40  score 0.12 (quantity_name +2.2, coverage +1.4, name_contains -1.3)
+- bugs.votes -> people.id  40/40  score 0.02 (quantity_name -1.9, target_reach +1.6, coverage +1.4)
+- bugs.votes -> bugs.id  40/40  score 0.00 (quantity_name -1.9, coverage +1.4, name_contains -1.3)
+```
+
+Each push is in log-odds: `votes` is named like a quantity, which outweighs
+its values all being people ids.
+
+A relationship is accepted from `--min-score` (0.5); a person still reviews
+the dry run before loading. The ranker is a logistic regression shipped as
+JSON weights (`rhizodat-relate@1`), so scoring needs no extra package; on 240
+held-out synthetic schemas (misnamed references, orphans, missing values,
+quantity columns among the key range) it reaches precision 0.997 and recall
+0.961, against the name rule's 1.000 and 0.489. The schemas are drawn like
+the training ones, so these are upper bounds. Retrain with the `relate-ml`
+extra: `python -m rhizodat.ingest.relate_model --out ranker.json`.

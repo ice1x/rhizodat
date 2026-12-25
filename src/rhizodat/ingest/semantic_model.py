@@ -15,17 +15,15 @@ rhizodat.ingest.semantic_model``) needs the ``semantic-ml`` extra
 model names the model and its version as its source.
 """
 
-import hashlib
-import json
-import math
 import random
 import string
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import fmean, pstdev
 from typing import Any, get_args
 
+from rhizodat.ingest.linear import LinearModel, fingerprint, fit
 from rhizodat.ingest.semantic import (
     _RULES,
     MIN_CONFIDENCE,
@@ -119,37 +117,32 @@ def features(texts: Sequence[str]) -> list[float]:
 
 @dataclass(frozen=True, slots=True)
 class SemanticModel:
-    """A trained classifier: its weights, and what it was trained on."""
+    """A trained classifier of columns: its weights, and what it was trained on."""
 
-    name: str
-    version: str
-    classes: tuple[str, ...]
-    mean: tuple[float, ...]
-    scale: tuple[float, ...]
-    coef: tuple[tuple[float, ...], ...]
-    intercept: tuple[float, ...]
-    trained_on: str
-    """A sha256 of the training columns."""
-    features: tuple[str, ...] = FEATURES
+    linear: LinearModel
 
     @property
     def source(self) -> str:
-        return f"{self.name}@{self.version}"
+        return self.linear.source
+
+    @property
+    def classes(self) -> tuple[str, ...]:
+        return self.linear.classes
+
+    @property
+    def features(self) -> tuple[str, ...]:
+        return self.linear.features
+
+    @property
+    def trained_on(self) -> str:
+        return self.linear.trained_on
 
     def probabilities(self, values: Iterable[object]) -> dict[str, float] | None:
         """Each class's probability for a column; ``None`` with too few values."""
         texts = _texts(values)
         if len(texts) < MIN_VALUES:
             return None
-        x = [(f - m) / s for f, m, s in zip(features(texts), self.mean, self.scale, strict=True)]
-        scores = [
-            b + sum(w * v for w, v in zip(row, x, strict=True))
-            for row, b in zip(self.coef, self.intercept, strict=True)
-        ]
-        top = max(scores)
-        exps = [math.exp(s - top) for s in scores]
-        total = sum(exps)
-        return {c: e / total for c, e in zip(self.classes, exps, strict=True)}
+        return self.linear.probabilities(features(texts))
 
     def predict(self, values: Iterable[object], column: str = "") -> SemanticHint | None:
         """The model's hint for a column: its most likely kind, if confident enough."""
@@ -165,26 +158,11 @@ class SemanticModel:
         return SemanticHint(column, kind, round(p, 4), checked, kind in PERSONAL, self.source)
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), indent=1) + "\n"
+        return self.linear.to_json()
 
     @classmethod
     def from_json(cls, text: str) -> "SemanticModel":
-        raw: dict[str, Any] = json.loads(text)
-        if tuple(raw["features"]) != FEATURES:
-            raise ValueError(
-                f"the model {raw['name']}@{raw['version']} was trained on other features"
-            )
-        return cls(
-            name=raw["name"],
-            version=raw["version"],
-            classes=tuple(raw["classes"]),
-            mean=tuple(raw["mean"]),
-            scale=tuple(raw["scale"]),
-            coef=tuple(tuple(r) for r in raw["coef"]),
-            intercept=tuple(raw["intercept"]),
-            trained_on=raw["trained_on"],
-            features=tuple(raw["features"]),
-        )
+        return cls(LinearModel.from_json(text, FEATURES))
 
 
 def load_model(path: str | Path | None = None) -> SemanticModel:
@@ -259,35 +237,15 @@ def labelled_columns(seed: int, n: int = 600) -> list[Labelled]:
     return columns
 
 
-def _fingerprint(columns: Sequence[Labelled]) -> str:
-    digest = hashlib.sha256()
-    for values, label in columns:
-        digest.update(json.dumps([label, values], ensure_ascii=False).encode())
-    return digest.hexdigest()
-
-
 def train(
     columns: Sequence[Labelled], *, name: str = "rhizodat-semantic", version: str = "1"
 ) -> SemanticModel:
     """A model fitted to ``columns``. Needs scikit-learn (the ``semantic-ml`` extra)."""
-    from sklearn.linear_model import LogisticRegression
-
     rows = [features(_texts(values)) for values, _ in columns]
     labels = [label for _, label in columns]
-    width = len(FEATURES)
-    mean = [fmean(r[j] for r in rows) for j in range(width)]
-    scale = [pstdev(r[j] for r in rows) or 1.0 for j in range(width)]
-    x = [[(v - m) / s for v, m, s in zip(r, mean, scale, strict=True)] for r in rows]
-    fitted = LogisticRegression(max_iter=5000).fit(x, labels)
+    trained_on = fingerprint([label, values] for values, label in columns)
     return SemanticModel(
-        name=name,
-        version=version,
-        classes=tuple(str(c) for c in fitted.classes_),
-        mean=tuple(round(v, 12) for v in mean),
-        scale=tuple(round(v, 12) for v in scale),
-        coef=tuple(tuple(round(float(w), 12) for w in row) for row in fitted.coef_),
-        intercept=tuple(round(float(b), 12) for b in fitted.intercept_),
-        trained_on=_fingerprint(columns),
+        fit(rows, labels, features=FEATURES, name=name, version=version, trained_on=trained_on)
     )
 
 

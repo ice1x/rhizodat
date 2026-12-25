@@ -33,6 +33,17 @@ def add_parser(commands: Any) -> None:  # noqa: ANN401 - argparse's subparsers a
         help="a table's key column (TABLE= for none); found when not given",
     )
     cmd.add_argument("--min-coverage", type=float, default=0.95, help="default 0.95")
+    cmd.add_argument(
+        "--rank",
+        nargs="?",
+        const="bundled",
+        metavar="PATH",
+        help="score every candidate with the relationship ranker (the shipped one, or PATH)"
+        " instead of the name rule",
+    )
+    cmd.add_argument(
+        "--min-score", type=float, default=0.5, help="with --rank: accept from this score"
+    )
     cmd.add_argument("--dry-run", action="store_true", help="show the references, load nothing")
     cmd.add_argument("--json", action="store_true", help="print the report as JSON")
 
@@ -67,6 +78,21 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
         if not sep or table not in sources:
             return _fail(f"--key {item!r}: expected TABLE=COLUMN for one of {sorted(sources)}", 2)
         keys[table] = column or None
+    scores: dict[tuple[str, str, str], Any] = {}
+    relationships = None
+    if args.rank:
+        from rhizodat.ingest.relate import read_tables
+        from rhizodat.ingest.relate_model import load_model, rank_relationships
+
+        try:
+            model = load_model(None if args.rank == "bundled" else args.rank)
+            ranked = rank_relationships(
+                read_tables(sources, keys=keys), model, min_score=args.min_score
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            return _fail(f"cannot rank: {exc}", 2)
+        scores = {(r.table, r.column, r.target): r for r in ranked}
+        relationships = [r.relationship for r in ranked]
     try:
         dat = Rhizodat(stores=stores)
     except Exception as exc:
@@ -79,6 +105,7 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
                 store=args.store,
                 keys=keys,
                 min_coverage=args.min_coverage,
+                relationships=relationships,
                 dry_run=args.dry_run,
             )
         except (ValueError, KeyError, OSError) as exc:
@@ -86,23 +113,32 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
             return _fail(text, 2)
         except Exception as exc:
             return _fail(f"load failed, the graph is as it was: {type(exc).__name__}: {exc}", 1)
-    rels = [
-        {
+    rels = []
+    for r in report.relationships:
+        rel: dict[str, Any] = {
             "from": f"{r.table}.{r.column}",
             "to": f"{r.target}.{r.key}",
             "matched": r.matched,
             "total": r.total,
             "accepted": r.accepted,
         }
-        for r in report.relationships
-    ]
+        ranked_as = scores.get((r.table, r.column, r.target))
+        if ranked_as is not None:
+            rel["score"] = ranked_as.score
+            rel["drivers"] = dict(ranked_as.drivers)
+            rel["source"] = ranked_as.source
+        rels.append(rel)
     if args.json:
         out = {"nodes": report.nodes, "edges": report.edges, "relationships": rels}
         print(json.dumps(out, indent=2))
         return 0
-    for r in rels:
-        mark = "+" if r["accepted"] else "-"
-        print(f"{mark} {r['from']} -> {r['to']}  {r['matched']}/{r['total']}")
+    for shown in rels:
+        mark = "+" if shown["accepted"] else "-"
+        line = f"{mark} {shown['from']} -> {shown['to']}  {shown['matched']}/{shown['total']}"
+        if "score" in shown:
+            pushes = ", ".join(f"{f} {v:+.1f}" for f, v in shown["drivers"].items())
+            line += f"  score {shown['score']:.2f} ({pushes})"
+        print(line)
     verb = "would load" if args.dry_run else "loaded"
     print(f"{verb} {report.nodes} nodes, {report.edges} edges -> {report.store}")
     return 0
