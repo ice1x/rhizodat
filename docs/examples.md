@@ -24,6 +24,15 @@ works. Point them at other stores with `RHIZODAT_PG`, `RHIZODAT_CLICKHOUSE`,
 --8<-- "examples/bitemporal.py"
 ```
 
+## Point-in-time training data
+
+Features as known at the decision, labels from later; the latest versions leak
+the label (see [the guide](guide/training-data.md)).
+
+```python
+--8<-- "examples/training_data.py"
+```
+
 ## Schema migrations
 
 `examples/migrations/0001_tasks.toml`:
