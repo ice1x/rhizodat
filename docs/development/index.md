@@ -6,7 +6,7 @@ tmpfs, so every `up` starts empty):
 ```bash
 docker compose up -d --wait   # PostgreSQL (2PC enabled) and a disposable drevo
 docker compose --profile '*' up -d --wait   # every store, plus toxiproxy
-uv sync --group drevo         # optional: embedded drevo-py from the pinned commit (Rust)
+uv sync --group drevo         # optional: embedded drevo-py from the pinned drevo tag (Rust)
 uv sync --group native        # optional: the core in Rust (crates/rhizodat-py, maturin)
 uv run pytest
 docker compose down

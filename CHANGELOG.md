@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- drevo (the embedded engine in `rhizodat-drevo` and `drevo-py`) is pinned by
+  release tag, `v0.0.109`, instead of a commit no branch points at any more;
+  a Rust build on the same tag shares one drevo with rhizodat (#146).
 - `natural_id(type, key)` in `rhizodat_core::identity` and
   `rhizodat.core.identity`: a `dat_id` from a natural key (UUIDv5), pinned by
   `conformance/natural_id.json`. Rust: `BlockingEntities`, the entity calls
