@@ -53,6 +53,14 @@ def test_bitemporal(env: dict[str, str]) -> None:
     assert run("bitemporal.py", env) == ["10.00 8.00 10.00", "10.00"]
 
 
+def test_training_data_shows_the_leak(env: dict[str, str]) -> None:
+    assert run("training_data.py", env) == [
+        "200 bugs, 80 reopened",
+        "point-in-time features: accuracy 0.68",
+        "latest versions: accuracy 0.87 offline, 0.68 at close time",
+    ]
+
+
 def test_migrate_twice(env: dict[str, str]) -> None:
     first = run("migrate.py", env)
     assert first[0] == "applied (1, 2), already ()"
