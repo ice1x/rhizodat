@@ -3,6 +3,7 @@ in text, a table the file already fits, an RDF dry run and import with their
 reports, and a store name that is not configured."""
 
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -109,3 +110,77 @@ def test_a_source_that_is_not_a_url_is_left_as_it_is() -> None:
     # urlsplit refuses an unclosed IPv6 host: there is no secret to scrub.
     assert _scrub("failed: http://[::1", "http://[::1") == "failed: http://[::1"
     assert _scrub("at s3://u:pa55@b/x", "s3://u:pa55@b/x") == "at s3://u:***@b/x"
+
+
+def contacts(path: Path, faker: Faker, n: int) -> Path:
+    rows = ["contact_id,name,email,phone,country"]
+    rows += [
+        f"{i},{faker.name()},{faker.email()},+{faker.msisdn()},{faker.country_code()}"
+        for i in range(n)
+    ]
+    path.write_text("\n".join(rows) + "\n")
+    return path
+
+
+def test_a_dry_run_names_what_columns_mean_and_warns_of_personal_data(
+    pg_env: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], faker: Faker
+) -> None:
+    source = contacts(tmp_path / "contacts.csv", faker, 30)
+    args = ["import", str(source), "--store", "pg", "--table", "contact", "--dry-run"]
+
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert re.search(r"\n  email +string +email \(100% of 30 values, rules\), personal data\n", out)
+    assert re.search(r"\n  country +string +country_code \(100% of 30 values, rules\)\n", out)
+    assert "warning: personal data in email, phone: check where it may go" in out
+
+    assert main([*args, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["semantic"] == [
+        {
+            "column": "email",
+            "kind": "email",
+            "confidence": 1.0,
+            "checked": 30,
+            "personal": True,
+            "source": "rules",
+        },
+        {
+            "column": "phone",
+            "kind": "phone",
+            "confidence": 1.0,
+            "checked": 30,
+            "personal": True,
+            "source": "rules",
+        },
+        {
+            "column": "country",
+            "kind": "country_code",
+            "confidence": 1.0,
+            "checked": 30,
+            "personal": False,
+            "source": "rules",
+        },
+    ]
+
+
+def test_an_import_reports_the_personal_data_it_loaded(
+    pg_env: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], faker: Faker
+) -> None:
+    source = contacts(tmp_path / "contacts.csv", faker, 12)
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    args = [
+        "import",
+        str(source),
+        "--store",
+        "pg",
+        "--table",
+        "contact",
+        "--migrations",
+        str(migrations),
+    ]
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "12 rows -> pg.contact, migration 1"
+    assert "warning: personal data in email, phone: check where it may go" in out

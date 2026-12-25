@@ -35,6 +35,19 @@ rhizodat import exports/moods.csv --store pg --table mood --migrations migration
 - S3 credentials come from the `AWS_*` environment or the URI
   (`s3://ACCESS:SECRET@bucket/key?endpoint_override=...`); the secret is
   masked wherever the source is shown.
+- **What a text column means is a hint.** Rules name emails, phone numbers,
+  IBANs (with their checksum), UUIDs and ISO country and currency codes when
+  at least 90 % of the first 1000 values match (`ImportPlan.hints`, the
+  dry run, `--json` under `"semantic"`). Emails, phone numbers and IBANs are
+  personal data: the CLI warns about them. Nothing is blocked or changed, and
+  every hint says what produced it (`rules`); `rhizodat-ontology` gets the
+  hints as context.
+
+```
+  email    string  email (100% of 30 values, rules), personal data
+  country  string  country_code (100% of 30 values, rules)
+warning: personal data in email, phone: check where it may go
+```
 
 ## Graphs from RDF
 
