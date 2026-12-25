@@ -107,3 +107,153 @@ fn a_bolt_dsn_needs_the_bolt_feature() {
         assert!(error.contains("`bolt` feature"), "{error}");
     }
 }
+
+fn ids(entities: &[rhizodat_units::entities::Entity]) -> Vec<uuid::Uuid> {
+    entities.iter().map(|e| e.dat_id).collect()
+}
+
+#[tokio::test]
+async fn versions_are_every_committed_version_oldest_first() {
+    let entities = entities().await;
+    let id = IdGenerator::new().generate().unwrap();
+    let d = id.to_string();
+    let mut times = Vec::new();
+    for ops in [
+        json!([{"op": "add", "type": "dv.Name", "dat_id": d, "fields": {"name": "n", "status": "draft"}}]),
+        json!([{"op": "update", "type": "dv.Name", "dat_id": d, "fields": {"name": "n", "status": "reviewed"}}]),
+        json!([{"op": "delete", "type": "dv.Name", "dat_id": d}]),
+    ] {
+        times.push(run(&entities, &ops).await.unwrap());
+    }
+    let versions = entities.versions("dv.Name", id).await.unwrap();
+    assert_eq!(
+        versions
+            .iter()
+            .map(|v| (
+                v.dat_version.unwrap(),
+                v.created,
+                v.deleted,
+                status(v).clone()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                times[0],
+                Some(times[0]),
+                false,
+                RowValue::Str("draft".into())
+            ),
+            (
+                times[1],
+                Some(times[0]),
+                false,
+                RowValue::Str("reviewed".into())
+            ),
+            (
+                times[2],
+                Some(times[0]),
+                true,
+                RowValue::Str("reviewed".into())
+            ),
+        ]
+    );
+    let none = IdGenerator::new().generate().unwrap();
+    assert_eq!(entities.versions("dv.Name", none).await.unwrap(), []);
+    assert!(matches!(
+        entities.versions("dv.Nope", id).await,
+        Err(EntityError::UnknownType(t)) if t == "dv.Nope"
+    ));
+}
+
+#[tokio::test]
+async fn list_gives_the_current_entities_of_a_type() {
+    let entities = entities().await;
+    let idgen = IdGenerator::new();
+    let (a, b, c, gone) = (
+        idgen.generate().unwrap(),
+        idgen.generate().unwrap(),
+        idgen.generate().unwrap(),
+        idgen.generate().unwrap(),
+    );
+    let add = |id: uuid::Uuid, name: &str, status: &str| {
+        json!({"op": "add", "type": "dv.Name", "dat_id": id.to_string(),
+               "fields": {"name": name, "status": status}})
+    };
+    let before_c = run(
+        &entities,
+        &json!([
+            add(a, "a", "reviewed"),
+            add(b, "b", "draft"),
+            add(gone, "g", "reviewed")
+        ]),
+    )
+    .await
+    .unwrap();
+    run(&entities, &json!([add(c, "c", "reviewed")]))
+        .await
+        .unwrap();
+    run(
+        &entities,
+        &json!([{"op": "update", "type": "dv.Name", "dat_id": b.to_string(),
+                 "fields": {"name": "b", "status": "reviewed"}},
+                {"op": "delete", "type": "dv.Name", "dat_id": gone.to_string()}]),
+    )
+    .await
+    .unwrap();
+
+    let mut live = vec![a, b, c];
+    live.sort();
+    let all = entities.list("dv.Name", None, None).await.unwrap();
+    assert_eq!(
+        ids(&all),
+        live,
+        "soft deletes are left out, ordered by dat_id"
+    );
+    assert!(
+        all.iter()
+            .all(|e| status(e) == &RowValue::Str("reviewed".into()))
+    );
+
+    // only the latest version counts for a filter
+    let drafts = entities
+        .list(
+            "dv.Name",
+            Some(("status", &RowValue::Str("draft".into()))),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(drafts, []);
+    let named = entities
+        .list("dv.Name", Some(("name", &RowValue::Str("c".into()))), None)
+        .await
+        .unwrap();
+    assert_eq!(ids(&named), [c]);
+
+    // as known at a moment: what was current then
+    let then = entities
+        .list("dv.Name", None, Some(before_c))
+        .await
+        .unwrap();
+    let mut was = vec![a, b, gone];
+    was.sort();
+    assert_eq!(ids(&then), was);
+    let drafts_then = entities
+        .list(
+            "dv.Name",
+            Some(("status", &RowValue::Str("draft".into()))),
+            Some(before_c),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&drafts_then), [b]);
+
+    assert!(matches!(
+        entities.list("dv.Name", Some(("nope", &RowValue::Null)), None).await,
+        Err(EntityError::Invalid(m)) if m.contains("nope")
+    ));
+    assert!(matches!(
+        entities.list("dv.Nope", None, None).await,
+        Err(EntityError::UnknownType(_))
+    ));
+}

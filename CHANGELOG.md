@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Rust: `Entities::versions(type, dat_id)` (every version, oldest first) and
+  `Entities::list(type, filter, known_at)` (the current entities of a type,
+  optionally where a field equals a value), over every store kind (#146).
 - `rhizodat-units` has a cargo feature per store (`postgres`, `clickhouse`,
   `iceberg`, `drevo-bolt`, `drevo-embedded`; all but the last on by default),
   and `rhizodat-drevo` puts its Bolt client behind a default `bolt` feature.

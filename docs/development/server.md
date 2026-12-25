@@ -227,6 +227,15 @@ schema's kind), it runs a `UnitDocument` as one meta-transaction:
 parts of one meta-transaction (read again at an older time while stores are
 still finishing one).
 
+`Entities::versions(type, dat_id)` gives every committed version, oldest
+first, soft deletes included: one per meta-transaction that wrote all of the
+entity's parts. `Entities::list(type, filter, known_at)` gives the entities
+whose latest version (known at `known_at`) is not a soft delete, ordered by
+`dat_id`, optionally only those whose field equals a value
+(`Some(("status", &RowValue::Str("reviewed".into())))`). It scans every
+version of the part holding that field, so its cost grows with the type's
+history; each match is then read as `get` reads it.
+
 Each store is a cargo feature of `rhizodat-units`: `postgres`, `clickhouse`,
 `iceberg` and `drevo` (with its transport, `drevo-bolt` and/or
 `drevo-embedded`). All but `drevo-embedded` are on by default. A tool that keeps its
