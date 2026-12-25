@@ -7,6 +7,9 @@
   `ImportPlan.hints`), with a confidence and their source. The CLI shows them
   and warns about personal data; `rhizodat-ontology` passes them to the model
   (prompt version 2). Nothing is changed by a hint (#139).
+- Guide: point-in-time training data from `known_at` reads, with
+  `examples/training_data.py`, which measures the leak of training on the
+  latest versions (#138).
 - drevo (the embedded engine in `rhizodat-drevo` and `drevo-py`) is pinned by
   release tag, `v0.0.109`, instead of a commit no branch points at any more;
   a Rust build on the same tag shares one drevo with rhizodat (#146).
