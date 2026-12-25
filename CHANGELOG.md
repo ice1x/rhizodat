@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- rhizodat-embed-local, a new package: CPU embedders run with ONNX Runtime,
+  `rhizodat_embed_local:MiniLM` (English) and
+  `rhizodat_embed_local:MultilingualE5` (multilingual), 384 dimensions,
+  weights at pinned Hugging Face commits named in `model`. Recall@k against
+  `HashEmbedder`, speed and memory measured in the embeddings guide (#137).
 - rhizodat-ontology: `propose --prefilter` (`propose(..., ranker=)`) settles
   the candidates the relationship ranker scores outside a band (0.05-0.95)
   locally and asks the model only about the rest, with 5 sample rows instead

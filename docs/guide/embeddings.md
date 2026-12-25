@@ -44,6 +44,42 @@ class SentenceEmbedder:
         return self._m.encode(texts).tolist()
 ```
 
+### Ready CPU embedders: rhizodat-embed-local
+
+The `rhizodat-embed-local` package runs two small sentence models with ONNX
+Runtime on the CPU, without PyTorch:
+
+```bash
+pip install rhizodat-embed-local
+rhizodat embed --store graph --label Bug --text title --model rhizodat_embed_local:MiniLM
+```
+
+| `module:Name` | model | for | dimensions |
+|---|---|---|---|
+| `rhizodat_embed_local:MiniLM` | all-MiniLM-L6-v2 (float32, 90 MB) | English | 384 |
+| `rhizodat_embed_local:MultilingualE5` | multilingual-e5-small (8-bit, 118 MB) | about 100 languages | 384 |
+
+The weights come from the Hugging Face Hub at a pinned commit on the first
+text embedded, then from the local cache. `model` names the model, the commit
+and the file (`sentence-transformers/all-MiniLM-L6-v2@751bff37182d:onnx/model.onnx`),
+so other weights mean re-embedding. `RHIZODAT_EMBED_THREADS` sets the CPU
+threads.
+
+Measured with `python -m rhizodat_embed_local.bench` on an Apple M1 Max (10
+cores, default threads). Recall@k: 40 English and 30 Russian pairs of bug
+titles saying the same thing in other words; a title scores when its twin is
+among its k nearest of all the titles of its language.
+
+| embedder | en recall@1 | en recall@5 | ru recall@1 | ru recall@5 | texts/s | peak memory |
+|---|---|---|---|---|---|---|
+| `hash:384` | 0.19 | 0.35 | 0.15 | 0.37 | 39 000 | 31 MB |
+| MiniLM | 0.93 | 1.00 | 0.17 | 0.37 | 180 | 280 MB |
+| MultilingualE5 | 0.74 | 0.85 | 0.55 | 0.77 | 550 | 750 MB |
+
+MiniLM for English text; MultilingualE5 when the text is not English (MiniLM
+knows Russian no better than hashing does). The pairs are short and few: take
+the numbers as an order, and measure on your own titles.
+
 `hash` / `hash:<dimensions>` is the built-in `HashEmbedder`: words hashed into
 buckets, no model and no network. Equal texts give equal vectors and shared
 words bring texts closer, but it knows no meaning. It is for tests and
