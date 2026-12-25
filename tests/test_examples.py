@@ -81,3 +81,65 @@ def test_the_readme_shows_the_quickstart_as_it_is() -> None:
     script = {line.strip() for line in (EXAMPLES / "quickstart.py").read_text().splitlines()}
     missing = [line for line in block.splitlines() if line.strip() and line.strip() not in script]
     assert missing == []
+
+
+# --- recipes: CPU models on the scenarios (#141) -------------------------------------------
+
+
+def test_bug_priority_recipe(env: dict[str, str]) -> None:
+    assert run("bug_priority.py", env) == [
+        "400 bugs; macro-F1 on the last 100",
+        "always low: 0.18",
+        "titles as reported: 0.93",
+        "latest titles: 0.95 offline, 0.57 at triage",
+    ]
+
+
+def test_telemetry_anomalies_recipe(env: dict[str, str]) -> None:
+    assert run("telemetry_anomalies.py", env) == [
+        "ClickHouse STL + Tukey: 12 of 12 CPU spikes, 4 other hours flagged",
+        "Isolation Forest on the last 48 hours: 5 of 6 slow hours, 2 of 3 spikes,"
+        " 3 other hours flagged",
+    ]
+
+
+def test_task_slip_recipe(env: dict[str, str]) -> None:
+    assert run("task_slip.py", env) == [
+        "240 tasks, 127 slipped; scored on the last 80",
+        "graph as planned: ROC AUC 0.95, accuracy 0.94",
+        "latest graph, offline: ROC AUC 0.98, accuracy 0.99",
+        "latest graph, at planning: ROC AUC 0.95, accuracy 0.71",
+    ]
+
+
+def test_demand_forecast_recipe(env: dict[str, str]) -> None:
+    assert run("demand_forecast.py", env) == [
+        "4 SKUs, 70 days of history, 14 days forecast",
+        "AutoETS: MAE 4.2 (6% of mean demand)",
+        "seasonal naive: MAE 4.3",
+        "56 forecast rows written by statsforecast-AutoETS(season=7)",
+    ]
+
+
+def test_story_characters_recipe(env: dict[str, str]) -> None:
+    assert run("story_characters.py", env) == [
+        "6 chapters, 12 appearances in the author's cast",
+        "spacy/en_core_web_sm@3.8.0: precision 0.92, recall 0.92",
+        "12 APPEARS_IN edges proposed for review",
+    ]
+
+
+def test_duplicate_bugs_recipe(env: dict[str, str]) -> None:
+    from rhizodat_embed_local import MINILM, OnnxEmbedder
+
+    download = os.environ.get("RHIZODAT_EMBED_DOWNLOAD") == "1"
+    try:
+        OnnxEmbedder(MINILM, download=download).embed(["warm up"])
+    except FileNotFoundError:
+        pytest.skip("all-MiniLM-L6-v2 is not downloaded: set RHIZODAT_EMBED_DOWNLOAD=1")
+    assert run("duplicate_bugs.py", env) == [
+        "40 new reports, each a duplicate of one filed issue",
+        "hash-384: 10 matched",
+        "sentence-transformers/all-MiniLM-L6-v2: 39 matched",
+        "as of the switch, issue 1 still had its hash-384 vector",
+    ]

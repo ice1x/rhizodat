@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Recipes: CPU models on the test scenarios, as examples run by the test
+  suite (#141): duplicate bugs (MiniLM + `similar`), bug priority (TF-IDF +
+  logistic regression), telemetry anomalies (ClickHouse
+  `seriesDecomposeSTL` / `seriesOutliersDetectTukey`, Isolation Forest),
+  demand forecast (statsforecast AutoETS, written back as rows), task slip
+  risk (gradient boosting on the blocked-by graph) and a chapter's cast
+  (spaCy). Each reads its data as of a moment and prints its metric.
 - rhizodat-embed-local, a new package: CPU embedders run with ONNX Runtime,
   `rhizodat_embed_local:MiniLM` (English) and
   `rhizodat_embed_local:MultilingualE5` (multilingual), 384 dimensions,
