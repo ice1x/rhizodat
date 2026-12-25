@@ -10,6 +10,8 @@
 
 ::: rhizodat.ingest.semantic
 
+::: rhizodat.ingest.semantic_model
+
 ::: rhizodat.ingest.graph
 
 ::: rhizodat.ingest.relate

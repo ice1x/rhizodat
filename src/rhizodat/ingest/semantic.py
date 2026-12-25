@@ -15,9 +15,12 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from rhizodat.ingest.schema import TableSchema
+
+if TYPE_CHECKING:
+    from rhizodat.ingest.semantic_model import SemanticModel
 
 __all__ = [
     "COUNTRIES_ALPHA2",
@@ -182,9 +185,17 @@ def detect(values: Iterable[object], column: str = "") -> SemanticHint | None:
 
 
 def semantic_hints(
-    source: str | Path, schema: TableSchema, *, rows: int = SAMPLE_ROWS
+    source: str | Path,
+    schema: TableSchema,
+    *,
+    rows: int = SAMPLE_ROWS,
+    model: "SemanticModel | None" = None,
 ) -> tuple[SemanticHint, ...]:
-    """Hints for the text columns of ``source``, from its first ``rows`` rows."""
+    """Hints for the text columns of ``source``, from its first ``rows`` rows.
+
+    With ``model`` (:mod:`rhizodat.ingest.semantic_model`), a column the rules
+    name nothing gets the model's hint, if it is confident.
+    """
     from rhizodat.ingest.sources import read_batches
 
     text = [c.name for c in schema.columns if c.type == "string"]
@@ -199,5 +210,8 @@ def semantic_hints(
         read += part.num_rows
         if read >= rows:
             break
-    found = (detect(seen[name], name) for name in text)
+    found = (
+        detect(seen[name], name) or (model.predict(seen[name], name) if model else None)
+        for name in text
+    )
     return tuple(h for h in found if h is not None)

@@ -47,6 +47,13 @@ def add_parser(commands: Any) -> None:  # noqa: ANN401 - argparse's subparsers a
         help='text read as a missing value (repeatable; default "", NULL, null, \\N)',
     )
     cmd.add_argument("--sample-rows", type=int, help="infer from the first N rows only")
+    cmd.add_argument(
+        "--semantic-model",
+        nargs="?",
+        const="bundled",
+        metavar="PATH",
+        help="also name columns the rules do not with a classifier (the shipped one, or PATH)",
+    )
     cmd.add_argument("--dry-run", action="store_true", help="show the plan, change nothing")
     cmd.add_argument("--json", action="store_true", help="print the report as JSON")
 
@@ -192,6 +199,14 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
         "sample_rows": args.sample_rows,
         "order_by": [c.strip() for c in args.order_by.split(",") if c.strip()],
     }
+    if args.semantic_model:
+        from rhizodat.ingest.semantic_model import load_model
+
+        path = None if args.semantic_model == "bundled" else args.semantic_model
+        try:
+            options["semantic_model"] = load_model(path)
+        except (OSError, ValueError, KeyError) as exc:
+            return _fail(f"cannot load the semantic model: {exc}", 2, source)
     try:
         dat = Rhizodat(stores=stores, journal=env.get("RHIZODAT_JOURNAL") or None)
     except Exception as exc:

@@ -43,6 +43,12 @@ testing = ["pytest>=8", "faker>=30"]
 # The core in Rust (rhizodat_native, built from crates/rhizodat-py): the package uses it
 # when installed, at the same version.
 native = ["rhizodat-native==0.3.0"]
+# Training the semantic column classifier (rhizodat.ingest.semantic_model); the
+# shipped model predicts without it.
+semantic-ml = [
+    "faker>=30",
+    "scikit-learn>=1.6",
+]
 
 [project.scripts]
 rhizodat = "rhizodat.check:main"
@@ -69,6 +75,7 @@ dev = [
     "mcp>=2.3",
     "rdflib>=7",
     "rhizodat-ontology",
+    "scikit-learn>=1.6",
 ]
 
 # The documentation site: uv run --group docs mkdocs serve
@@ -131,6 +138,7 @@ strict = true
 files = ["src", "tests", "plugins/rhizodat-ontology/src", "plugins/rhizodat-ontology/tests"]
 
 [[tool.mypy.overrides]]
-# Optional at runtime: pyarrow, and drevo-py (built from source, only in the "drevo" group).
-module = ["pyarrow", "pyarrow.*", "drevo", "drevo.*"]
+# Optional at runtime: pyarrow, drevo-py (built from source, only in the "drevo" group),
+# and scikit-learn (the semantic-ml extra, for training only).
+module = ["pyarrow", "pyarrow.*", "drevo", "drevo.*", "sklearn", "sklearn.*"]
 ignore_missing_imports = true
