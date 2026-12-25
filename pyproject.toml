@@ -80,6 +80,12 @@ dev = [
     "rhizodat-ontology",
     "rhizodat-embed-local",
     "scikit-learn>=1.6",
+    # The demand-forecast recipe (examples/demand_forecast.py).
+    "statsforecast>=2",
+    # The story-characters recipe (examples/story_characters.py): spaCy and its small
+    # English model (12 MB, a pinned release wheel).
+    "spacy>=3.8",
+    "en-core-web-sm",
 ]
 
 # The documentation site: uv run --group docs mkdocs serve
@@ -101,6 +107,7 @@ members = ["plugins/*"]
 [tool.uv.sources]
 rhizodat-ontology = { workspace = true }
 rhizodat-embed-local = { workspace = true }
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 rhizodat-native = { path = "crates/rhizodat-py" }
 drevo-py = { git = "https://github.com/ice1x/drevo", tag = "v0.0.109", subdirectory = "drevo-py" }
 
