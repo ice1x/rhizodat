@@ -2975,6 +2975,9 @@ native = [
 postgres = [
     { name = "psycopg", extra = ["binary"] },
 ]
+relate-ml = [
+    { name = "scikit-learn" },
+]
 semantic-ml = [
     { name = "faker" },
     { name = "scikit-learn" },
@@ -3029,9 +3032,10 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'testing'", specifier = ">=8" },
     { name = "rdflib", marker = "extra == 'ingest'", specifier = ">=7" },
     { name = "rhizodat-native", marker = "extra == 'native'", directory = "crates/rhizodat-py" },
+    { name = "scikit-learn", marker = "extra == 'relate-ml'", specifier = ">=1.6" },
     { name = "scikit-learn", marker = "extra == 'semantic-ml'", specifier = ">=1.6" },
 ]
-provides-extras = ["postgres", "clickhouse", "drevo", "iceberg", "glue", "ingest", "mcp", "testing", "native", "semantic-ml"]
+provides-extras = ["postgres", "clickhouse", "drevo", "iceberg", "glue", "ingest", "mcp", "testing", "native", "relate-ml", "semantic-ml"]
 
 [package.metadata.requires-dev]
 dev = [

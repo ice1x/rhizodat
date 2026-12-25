@@ -45,6 +45,9 @@ testing = ["pytest>=8", "faker>=30"]
 native = ["rhizodat-native==0.3.0"]
 # Training the semantic column classifier (rhizodat.ingest.semantic_model); the
 # shipped model predicts without it.
+# Training the relationship ranker (rhizodat.ingest.relate_model); the shipped
+# ranker scores without it.
+relate-ml = ["scikit-learn>=1.6"]
 semantic-ml = [
     "faker>=30",
     "scikit-learn>=1.6",

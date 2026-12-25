@@ -125,6 +125,14 @@ def test_names_values_and_tables_without_keys(tmp_path: Path) -> None:
         "class",
         "order",
     )
+    # irregular plurals, also as the last word of a table name
+    assert [singular(t) for t in ("people", "crm_people", "children", "Women", "addresses")] == [
+        "person",
+        "crm_person",
+        "child",
+        "woman",
+        "address",
+    ]
     assert (_label("order_lines"), _label("2024_sales"), _label("--")) == (
         "OrderLine",
         "T2024Sale",

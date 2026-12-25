@@ -78,7 +78,8 @@ def test_it_predicts_as_scikit_learn_does(faker: Faker) -> None:
     # the same fit, kept as scikit-learn's own object
     rows = [features([v.strip() for v in values if v.strip()]) for values, _ in columns]
     x = [
-        [(v - m) / s for v, m, s in zip(r, trained.mean, trained.scale, strict=True)] for r in rows
+        [(v - m) / s for v, m, s in zip(r, trained.linear.mean, trained.linear.scale, strict=True)]
+        for r in rows
     ]
     fitted = LogisticRegression(max_iter=5000).fit(x, [label for _, label in columns])
     for (values, _), expected in zip(columns[:20], fitted.predict_proba(x[:20]), strict=True):

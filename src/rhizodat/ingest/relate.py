@@ -67,9 +67,18 @@ class Relationship:
         return self.matched / self.total if self.total else 0.0
 
 
+_IRREGULAR = {"people": "person", "children": "child", "men": "man", "women": "woman"}
+
+
 def singular(name: str) -> str:
-    """``customers`` → ``customer``, ``categories`` → ``category`` (plain English plurals)."""
+    """``customers`` → ``customer``, ``categories`` → ``category``, ``addresses`` →
+    ``address``, ``people`` → ``person`` (English plurals, of the name's last word)."""
     lower = name.lower()
+    head, sep, last = lower.rpartition("_")
+    if last in _IRREGULAR:
+        return f"{head}{sep}{_IRREGULAR[last]}"
+    if lower.endswith(("sses", "xes", "ches", "shes")):
+        return lower[:-2]
     if lower.endswith("ies") and len(lower) > 3:
         return lower[:-3] + "y"
     if lower.endswith("s") and not lower.endswith("ss"):
