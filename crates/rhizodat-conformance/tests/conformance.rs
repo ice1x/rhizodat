@@ -19,7 +19,7 @@ use rhizodat_core::coordinator::{Coordinator, Outcome};
 use rhizodat_core::document::{Op, Params, UnitDocument, WriteKind};
 use rhizodat_core::dsn::{Dsn, DsnError};
 use rhizodat_core::gid::{gid_for, parse_gid};
-use rhizodat_core::identity::{IdError, IdGenerator};
+use rhizodat_core::identity::{IdError, IdGenerator, NATURAL_NAMESPACE, natural_id};
 use rhizodat_core::journal::{
     BranchRecord, Journal, State, TransitionError, check_transition, decode_branches,
     encode_branches,
@@ -82,6 +82,7 @@ fn every_vector_file_is_exercised() {
         "migrations.json",
         "unit_document.json",
         "entity_schema.json",
+        "natural_id.json",
     ]
     .into();
     let present: BTreeSet<String> = std::fs::read_dir(vectors())
@@ -893,5 +894,19 @@ fn crash_matrix() {
             "prepared": after["prepared"],
         });
         assert_eq!(summary, case["after_recovery"], "{name}");
+    }
+}
+
+#[test]
+fn natural_ids() {
+    let vectors = load("natural_id.json");
+    assert_eq!(NATURAL_NAMESPACE.to_string(), text(&vectors["namespace"]));
+    for case in vectors["cases"].as_array().unwrap() {
+        assert_eq!(
+            natural_id(text(&case["type_name"]), text(&case["key"])).to_string(),
+            text(&case["dat_id"]),
+            "{}",
+            text(&case["name"])
+        );
     }
 }

@@ -122,6 +122,9 @@ pub enum EntityError {
     Internal(BoxError),
     /// The commit did not happen (or its outcome is unknown: in doubt).
     Commit(UnitError),
+    /// A [`BlockingEntities`] call from inside an async runtime, which it
+    /// cannot block; use [`Entities`] there.
+    InRuntime,
 }
 
 impl fmt::Display for EntityError {
@@ -139,6 +142,9 @@ impl fmt::Display for EntityError {
             Self::Store(e) => write!(f, "store: {e}"),
             Self::Internal(e) => write!(f, "internal: {e}"),
             Self::Commit(e) => write!(f, "{e}"),
+            Self::InRuntime => f.write_str(
+                "a blocking entities call from inside an async runtime: use Entities there",
+            ),
         }
     }
 }
@@ -157,7 +163,8 @@ impl std::error::Error for EntityError {
             | Self::Invalid(_)
             | Self::Exists(_)
             | Self::NotFound(_)
-            | Self::NotRestorable(_) => None,
+            | Self::NotRestorable(_)
+            | Self::InRuntime => None,
         }
     }
 }
@@ -1452,6 +1459,108 @@ impl<'a> Unit<'a> {
             }));
         }
         out
+    }
+}
+
+/// [`Entities`] for a caller without an async runtime (a CLI, a sync
+/// library): each call blocks on the wrapper's own current-thread runtime,
+/// which also drives the stores' connection tasks.
+pub struct BlockingEntities {
+    entities: Entities,
+    /// `None` only while dropping.
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl BlockingEntities {
+    /// Wrap `entities` with a runtime of its own.
+    ///
+    /// # Errors
+    ///
+    /// When the runtime cannot be built (the operating system refuses its
+    /// I/O driver).
+    pub fn new(entities: Entities) -> std::io::Result<Self> {
+        Ok(Self {
+            entities,
+            runtime: Some(crate::runtime()?),
+        })
+    }
+
+    fn block<T>(
+        &self,
+        call: impl std::future::Future<Output = Result<T, EntityError>>,
+    ) -> Result<T, EntityError> {
+        // blocking inside a runtime would panic (and stall its other tasks)
+        let outside = tokio::runtime::Handle::try_current().is_err();
+        match &self.runtime {
+            Some(runtime) if outside => runtime.block_on(call),
+            _ => Err(EntityError::InRuntime),
+        }
+    }
+
+    /// [`Entities::install`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Entities::install`]; [`EntityError::InRuntime`].
+    pub fn install(&self) -> Result<(), EntityError> {
+        self.block(self.entities.install())
+    }
+
+    /// [`Entities::run`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Entities::run`]; [`EntityError::InRuntime`].
+    pub fn run(&self, doc: &UnitDocument) -> Result<Outcome, EntityError> {
+        self.block(self.entities.run(doc))
+    }
+
+    /// [`Entities::get`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Entities::get`]; [`EntityError::InRuntime`].
+    pub fn get(
+        &self,
+        type_name: &str,
+        dat_id: Uuid,
+        known_at: Option<i64>,
+    ) -> Result<Option<Entity>, EntityError> {
+        self.block(self.entities.get(type_name, dat_id, known_at))
+    }
+
+    /// [`Entities::versions`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Entities::versions`]; [`EntityError::InRuntime`].
+    pub fn versions(&self, type_name: &str, dat_id: Uuid) -> Result<Vec<Entity>, EntityError> {
+        self.block(self.entities.versions(type_name, dat_id))
+    }
+
+    /// [`Entities::list`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Entities::list`]; [`EntityError::InRuntime`].
+    pub fn list(
+        &self,
+        type_name: &str,
+        filter: Option<(&str, &RowValue)>,
+        known_at: Option<i64>,
+    ) -> Result<Vec<Entity>, EntityError> {
+        self.block(self.entities.list(type_name, filter, known_at))
+    }
+}
+
+impl Drop for BlockingEntities {
+    /// Shut the runtime down without waiting: dropping a runtime the usual
+    /// way panics inside an async context, and a finished call leaves
+    /// nothing to wait for.
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
     }
 }
 

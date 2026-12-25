@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `natural_id(type, key)` in `rhizodat_core::identity` and
+  `rhizodat.core.identity`: a `dat_id` from a natural key (UUIDv5), pinned by
+  `conformance/natural_id.json`. Rust: `BlockingEntities`, the entity calls
+  for a caller without an async runtime (#146).
 - Rust: `Entities::versions(type, dat_id)` (every version, oldest first) and
   `Entities::list(type, filter, known_at)` (the current entities of a type,
   optionally where a field equals a value), over every store kind (#146).

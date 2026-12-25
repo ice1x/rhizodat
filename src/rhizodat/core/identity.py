@@ -22,7 +22,7 @@ from collections.abc import Callable
 
 from rhizodat.core.native import NATIVE
 
-__all__ = ["IdGenerator", "is_uuid7", "new_id", "timestamp_ms"]
+__all__ = ["NATURAL_NAMESPACE", "IdGenerator", "is_uuid7", "natural_id", "new_id", "timestamp_ms"]
 
 _MAX_MS = (1 << 48) - 1
 _MAX_COUNTER = (1 << 12) - 1
@@ -73,6 +73,20 @@ class IdGenerator:
 
 new_id: Callable[[], uuid.UUID] = NATIVE.new_id if NATIVE is not None else IdGenerator()
 """Process-wide generator for ``dat_id`` and ``dat_txn``."""
+
+
+NATURAL_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/ice1x/rhizodat#natural-key")
+"""The namespace of :func:`natural_id`."""
+
+
+def natural_id(type_name: str, key: str) -> uuid.UUID:
+    """The ``dat_id`` of the entity of type ``type_name`` whose natural key is ``key``.
+
+    UUIDv5 in :data:`NATURAL_NAMESPACE` over ``type_name``, a NUL, then ``key``:
+    the same key gives the same id in every implementation
+    (``conformance/natural_id.json``), and the same key of two types two ids.
+    """
+    return uuid.uuid5(NATURAL_NAMESPACE, f"{type_name}\0{key}")
 
 
 def is_uuid7(value: uuid.UUID) -> bool:
