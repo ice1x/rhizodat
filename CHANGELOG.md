@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An optional classifier for semantic column types
+  (`rhizodat.ingest.semantic_model`, `--semantic-model`): names columns the
+  rules leave unnamed; shipped as JSON weights (`rhizodat-semantic@1`),
+  trained and compared with the rules through the new `semantic-ml` extra
+  (scikit-learn, faker). Dates written as text are no longer phone numbers
+  to the rules (#139).
 - Imports name what text columns mean, as hints: email, phone, IBAN
   (checksum), UUID, ISO country and currency codes (`rhizodat.ingest.semantic`,
   `ImportPlan.hints`), with a confidence and their source. The CLI shows them

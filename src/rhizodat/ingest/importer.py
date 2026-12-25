@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
     from rhizodat.api import Rhizodat
     from rhizodat.ingest.relate import Relationship
+    from rhizodat.ingest.semantic_model import SemanticModel
 
 __all__ = [
     "GraphReport",
@@ -89,8 +90,12 @@ def plan_import(
     null_values: Sequence[str] = DEFAULT_NULLS,
     sample_rows: int | None = None,
     order_by: Sequence[str] = (),
+    semantic_model: "SemanticModel | None" = None,
 ) -> ImportPlan:
-    """What importing ``source`` into ``store.table`` would do; nothing is written."""
+    """What importing ``source`` into ``store.table`` would do; nothing is written.
+
+    ``semantic_model`` adds a classifier's hints where the rules name nothing.
+    """
     target = _loader(dat, store)
     schema = infer_schema(source, format=format, null_values=null_values, sample_rows=sample_rows)
     existing = target.table_columns(table)
@@ -103,7 +108,7 @@ def plan_import(
         new_table = False
     # Steps run on the store under its name here, whatever the adapter calls itself.
     named = [Step(store, s.kind, s.body) for s in steps]
-    hints = semantic_hints(source, schema)
+    hints = semantic_hints(source, schema, model=semantic_model)
     return ImportPlan(_shown(source), store, table, schema, new_table, new, named, hints)
 
 
@@ -149,6 +154,7 @@ def import_file(
     null_values: Sequence[str] = DEFAULT_NULLS,
     sample_rows: int | None = None,
     order_by: Sequence[str] = (),
+    semantic_model: "SemanticModel | None" = None,
 ) -> ImportReport:
     """Import ``source`` into ``store.table``: the migration it needs (written to the
     ``migrations`` directory and run), then the rows, as one unit; ``replace`` swaps
@@ -163,6 +169,7 @@ def import_file(
         null_values=null_values,
         sample_rows=sample_rows,
         order_by=order_by,
+        semantic_model=semantic_model,
     )
     migration_id = None
     if plan.steps:

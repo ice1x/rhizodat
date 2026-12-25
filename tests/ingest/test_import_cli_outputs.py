@@ -184,3 +184,24 @@ def test_an_import_reports_the_personal_data_it_loaded(
     out = capsys.readouterr().out
     assert out.splitlines()[0] == "12 rows -> pg.contact, migration 1"
     assert "warning: personal data in email, phone: check where it may go" in out
+
+
+def test_the_semantic_model_names_a_noisy_column_when_asked(
+    pg_env: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], faker: Faker
+) -> None:
+    source = tmp_path / "leads.csv"
+    rows = ["lead_id,contact"] + [
+        f"{i},{faker.email() if i % 5 else faker.word()}" for i in range(60)
+    ]
+    source.write_text("\n".join(rows) + "\n")
+    args = ["import", str(source), "--store", "pg", "--table", "lead", "--dry-run"]
+
+    assert main(args) == 0
+    assert "warning" not in capsys.readouterr().out, "80 % emails: below the rules' bar"
+    assert main([*args, "--semantic-model"]) == 0
+    out = capsys.readouterr().out
+    assert re.search(r"\n  contact +string +email \(\d+% of 60 values, rhizodat-semantic@1\)", out)
+    assert "warning: personal data in contact" in out
+
+    assert main([*args, "--semantic-model", str(tmp_path / "missing.json")]) == 2
+    assert "cannot load the semantic model" in capsys.readouterr().err

@@ -49,6 +49,25 @@ rhizodat import exports/moods.csv --store pg --table mood --migrations migration
 warning: personal data in email, phone: check where it may go
 ```
 
+A column the rules leave unnamed (a share of junk, national phone formats)
+can be named by an optional classifier: `--semantic-model` (or
+`plan_import(..., semantic_model=load_model())`). It is a logistic regression
+over statistics of the values (lengths, character classes, the share each rule
+matches), shipped as JSON weights, so predicting needs no extra package and its
+hints name it (`rhizodat-semantic@1`). On 600 held-out synthetic columns
+(`labelled_columns`, six locales, up to 8 % junk):
+
+| | accuracy | precision | recall |
+|---|---|---|---|
+| rules | 0.912 | 0.989 | 0.907 |
+| model | 0.997 | 1.000 | 0.996 |
+| rules, then the model | 0.988 | 0.990 | 0.996 |
+
+The set is synthetic and drawn like the training set, so these are upper
+bounds for real exports. Retrain with the `semantic-ml` extra
+(scikit-learn, faker): `python -m rhizodat.ingest.semantic_model --out
+model.json` prints the same comparison.
+
 ## Graphs from RDF
 
 An RDF file (Turtle, N-Triples, N3, JSON-LD, RDF/XML, OWL) goes into a graph
