@@ -78,6 +78,7 @@ dev = [
     "mcp>=2.3",
     "rdflib>=7",
     "rhizodat-ontology",
+    "rhizodat-embed-local",
     "scikit-learn>=1.6",
 ]
 
@@ -93,11 +94,13 @@ drevo = ["drevo-py"]
 native = ["rhizodat-native"]
 
 [tool.uv.workspace]
-# rhizodat-ontology: an LLM plugin, a package of its own (plugins/).
+# Plugins, packages of their own (plugins/): rhizodat-ontology (an LLM) and
+# rhizodat-embed-local (CPU embedders).
 members = ["plugins/*"]
 
 [tool.uv.sources]
 rhizodat-ontology = { workspace = true }
+rhizodat-embed-local = { workspace = true }
 rhizodat-native = { path = "crates/rhizodat-py" }
 drevo-py = { git = "https://github.com/ice1x/drevo", tag = "v0.0.109", subdirectory = "drevo-py" }
 
@@ -105,7 +108,7 @@ drevo-py = { git = "https://github.com/ice1x/drevo", tag = "v0.0.109", subdirect
 packages = ["src/rhizodat"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "plugins/rhizodat-ontology/tests"]
+testpaths = ["tests", "plugins/rhizodat-ontology/tests", "plugins/rhizodat-embed-local/tests"]
 pythonpath = ["tests"]
 addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
@@ -138,10 +141,18 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PT", "ANN"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests", "plugins/rhizodat-ontology/src", "plugins/rhizodat-ontology/tests"]
+files = [
+    "src",
+    "tests",
+    "plugins/rhizodat-ontology/src",
+    "plugins/rhizodat-ontology/tests",
+    "plugins/rhizodat-embed-local/src",
+    "plugins/rhizodat-embed-local/tests",
+]
 
 [[tool.mypy.overrides]]
 # Optional at runtime: pyarrow, drevo-py (built from source, only in the "drevo" group),
-# and scikit-learn (the semantic-ml extra, for training only).
-module = ["pyarrow", "pyarrow.*", "drevo", "drevo.*", "sklearn", "sklearn.*"]
+# scikit-learn (the semantic-ml extra, for training only) and onnxruntime
+# (rhizodat-embed-local).
+module = ["pyarrow", "pyarrow.*", "drevo", "drevo.*", "sklearn", "sklearn.*", "onnxruntime"]
 ignore_missing_imports = true

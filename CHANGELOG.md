@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- rhizodat-embed-local, a new package: CPU embedders run with ONNX Runtime,
+  `rhizodat_embed_local:MiniLM` (English) and
+  `rhizodat_embed_local:MultilingualE5` (multilingual), 384 dimensions,
+  weights at pinned Hugging Face commits named in `model`. Recall@k against
+  `HashEmbedder`, speed and memory measured in the embeddings guide (#137).
 - An optional ranker for inferred relationships
   (`rhizodat.ingest.relate_model`, `rhizodat relate --rank`): scores every
   column whose values meet a table's keys from names and values, finds
