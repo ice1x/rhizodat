@@ -1600,7 +1600,7 @@ dependencies = [
 [[package]]
 name = "drevo"
 version = "0.0.0"
-source = "git+https://github.com/ice1x/drevo?rev=e9dc852c82dba832a7973964c7d06b78131e6f3b#e9dc852c82dba832a7973964c7d06b78131e6f3b"
+source = "git+https://github.com/ice1x/drevo?tag=v0.0.109#7ac47f19b53d0b5f05fa70918f06eac751ed48f4"
 dependencies = [
  "bincode",
  "drevo-auth",
@@ -1610,21 +1610,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "unicode-normalization",
  "uuid",
 ]
 
 [[package]]
 name = "drevo-auth"
 version = "0.1.0"
-source = "git+https://github.com/ice1x/drevo?rev=e9dc852c82dba832a7973964c7d06b78131e6f3b#e9dc852c82dba832a7973964c7d06b78131e6f3b"
+source = "git+https://github.com/ice1x/drevo?tag=v0.0.109#7ac47f19b53d0b5f05fa70918f06eac751ed48f4"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "drevo-core"
-version = "0.2.0"
-source = "git+https://github.com/ice1x/drevo?rev=e9dc852c82dba832a7973964c7d06b78131e6f3b#e9dc852c82dba832a7973964c7d06b78131e6f3b"
+version = "0.3.1"
+source = "git+https://github.com/ice1x/drevo?tag=v0.0.109#7ac47f19b53d0b5f05fa70918f06eac751ed48f4"
 dependencies = [
  "bincode",
  "js-sys",
@@ -4703,7 +4704,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

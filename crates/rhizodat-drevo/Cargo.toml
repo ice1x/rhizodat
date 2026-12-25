@@ -13,13 +13,14 @@ default = ["bolt"]
 # drevo over Bolt (`drevo+bolt://`), through neo4rs.
 bolt = ["dep:neo4rs"]
 # drevo embedded in the process (`drevo:///path`, `drevo+mem://`): builds the
-# drevo engine from the pinned commit drevo-py uses.
+# drevo engine from the release tag drevo-py uses (pyproject.toml): keep the two
+# on one tag, so a build has one drevo.
 embedded = ["dep:drevo", "tokio/rt"]
 
 [dependencies]
 async-trait = "0.1"
 rhizodat-core = { path = "../rhizodat-core", features = ["tokio"] }
-drevo = { git = "https://github.com/ice1x/drevo", rev = "e9dc852c82dba832a7973964c7d06b78131e6f3b", default-features = false, optional = true }
+drevo = { git = "https://github.com/ice1x/drevo", tag = "v0.0.109", default-features = false, optional = true }
 # A release candidate (the 0.9 line is the one with Bolt 5 and typed errors); pinned exactly.
 neo4rs = { version = "=0.9.0-rc.10", optional = true }
 serde = { version = "1", features = ["derive"] }

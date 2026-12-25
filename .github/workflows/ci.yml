@@ -64,7 +64,7 @@ jobs:
       - if: matrix.toolchain == 'stable'
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
       # --all-features includes embedded drevo (rhizodat-drevo/embedded), built from the
-      # pinned drevo commit.
+      # drevo release tag (v0.0.109).
       - run: cargo test --locked --all-features
       # Entities over one embedded drevo store only (a Rust tool with its own graph):
       # it builds, passes its tests, and pulls in no other store's client.
@@ -143,7 +143,7 @@ jobs:
   drevo-embedded:
     # The full suite with every store and embedded drevo, where nothing may skip: a skip
     # here means a test silently stopped running. drevo-py is not on PyPI yet: it is
-    # built from the pinned commit (Rust), cached by uv.
+    # built from the pinned drevo release tag (Rust), cached by uv.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

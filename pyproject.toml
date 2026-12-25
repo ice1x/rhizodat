@@ -89,7 +89,7 @@ members = ["plugins/*"]
 [tool.uv.sources]
 rhizodat-ontology = { workspace = true }
 rhizodat-native = { path = "crates/rhizodat-py" }
-drevo-py = { git = "https://github.com/ice1x/drevo", rev = "e9dc852c82dba832a7973964c7d06b78131e6f3b", subdirectory = "drevo-py" }
+drevo-py = { git = "https://github.com/ice1x/drevo", tag = "v0.0.109", subdirectory = "drevo-py" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rhizodat"]
