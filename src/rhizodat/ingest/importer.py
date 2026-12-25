@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from rhizodat.core.adapter import Loads, LoadsGraphs, Migrates
 from rhizodat.ingest.schema import Column, TableSchema
+from rhizodat.ingest.semantic import SemanticHint, semantic_hints
 from rhizodat.ingest.sources import DEFAULT_NULLS, _shown, infer_schema, read_batches
 from rhizodat.migrations.format import Migration, Step, load_migrations, to_toml
 
@@ -49,6 +50,14 @@ class ImportPlan:
     new_table: bool
     new_columns: tuple[Column, ...]
     steps: list[Step]
+    hints: tuple[SemanticHint, ...] = ()
+    """What text columns seem to hold (emails, IBANs ...): reported, never applied."""
+
+    @property
+    def personal(self) -> list[str]:
+        """The columns that seem to hold personal data."""
+        return [h.column for h in self.hints if h.personal]
+
     """The migration steps the import needs; empty when the table already fits."""
 
 
@@ -94,7 +103,8 @@ def plan_import(
         new_table = False
     # Steps run on the store under its name here, whatever the adapter calls itself.
     named = [Step(store, s.kind, s.body) for s in steps]
-    return ImportPlan(_shown(source), store, table, schema, new_table, new, named)
+    hints = semantic_hints(source, schema)
+    return ImportPlan(_shown(source), store, table, schema, new_table, new, named, hints)
 
 
 def _slug(table: str) -> str:

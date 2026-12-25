@@ -133,6 +133,25 @@ def test_a_proposal_carries_classes_relationships_and_provenance(exports: dict[s
     assert any("assignee" in n for n in proposal["dropped"])
 
 
+def test_the_model_sees_what_the_rules_found_in_each_column(tmp_path: Path, faker: Faker) -> None:
+    exports = {
+        "people": write(
+            tmp_path / "people.csv",
+            "id,name,email",
+            [f'{i},"{faker.name()}",{faker.email()}' for i in range(1, 11)],
+        ),
+    }
+    c = client()
+    propose(exports, client=c)
+    [call] = c.messages_.calls
+    sample = json.loads(call["messages"][0]["content"].split("\n", 1)[1])
+    assert sample["people"]["semantic"] == {
+        "email": {"kind": "email", "confidence": 1.0, "personal": True, "source": "rules"}
+    }
+    assert "semantic" in call["system"]
+    assert PROMPT_VERSION == "2"
+
+
 def test_the_sample_hash_follows_the_data(exports: dict[str, Path]) -> None:
     first = propose(exports, client=client())["provenance"]["sample_sha256"]
     exports["people"].write_text("id,name\n1,Ada\n")

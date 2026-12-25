@@ -80,6 +80,25 @@ def _columns(plan: Any) -> list[dict[str, Any]]:  # noqa: ANN401 - ImportPlan
     ]
 
 
+def _semantic(plan: Any) -> list[dict[str, Any]]:  # noqa: ANN401 - ImportPlan
+    return [
+        {
+            "column": h.column,
+            "kind": h.kind,
+            "confidence": h.confidence,
+            "checked": h.checked,
+            "personal": h.personal,
+            "source": h.source,
+        }
+        for h in plan.hints
+    ]
+
+
+def _warn_personal(plan: Any) -> None:  # noqa: ANN401 - ImportPlan
+    if plan.personal:
+        print(f"warning: personal data in {', '.join(plan.personal)}: check where it may go")
+
+
 _RDF = ("turtle", "nt", "n3", "json-ld", "xml")
 
 
@@ -189,6 +208,7 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
                 "store": plan.store,
                 "table": plan.table,
                 "columns": _columns(plan),
+                "semantic": _semantic(plan),
             }
             migration = None
             if plan.steps:
@@ -206,11 +226,14 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
             else:
                 width = max(len(c.name) for c in plan.schema.columns)
                 print(f"{plan.source} -> {plan.store}.{plan.table} ({plan.schema.rows} rows read)")
+                hints = {h.column: h for h in plan.hints}
                 for c in plan.schema.columns:
                     flags = ("nullable " if c.nullable else "") + (
                         "low-cardinality" if c.low_cardinality else ""
                     )
-                    print(f"  {c.name.ljust(width)}  {c.type}  {flags}".rstrip())
+                    hint = hints[c.name].describe() if c.name in hints else ""
+                    print(f"  {c.name.ljust(width)}  {c.type}  {flags} {hint}".rstrip())
+                _warn_personal(plan)
                 if migration is not None:
                     print(f"\nwould write {out['migration']['file']}:\n")
                     print(out["migration"]["text"])
@@ -237,6 +260,7 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
                     "rows": report.rows,
                     "migration": report.migration,
                     "columns": _columns(report.plan),
+                    "semantic": _semantic(report.plan),
                 },
                 indent=2,
             )
@@ -244,4 +268,5 @@ def run(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> i
     else:
         migrated = f", migration {report.migration}" if report.migration else ""
         print(f"{report.rows} rows -> {report.plan.store}.{report.plan.table}{migrated}")
+        _warn_personal(report.plan)
     return 0

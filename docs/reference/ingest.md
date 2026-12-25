@@ -8,6 +8,8 @@
 
 ::: rhizodat.ingest.schema
 
+::: rhizodat.ingest.semantic
+
 ::: rhizodat.ingest.graph
 
 ::: rhizodat.ingest.relate

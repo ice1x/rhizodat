@@ -35,12 +35,14 @@ __all__ = [
 ]
 
 MODEL = "claude-opus-5-5"
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 FORMAT = 1
 
 SYSTEM = """\
 You design graph ontologies for data exported from business systems. You are \
-shown tables: their names, columns with inferred types, and a few rows. Propose \
+shown tables: their names, columns with inferred types, and a few rows; \
+"semantic" names what rules found a text column to hold (an email, a country \
+code ...), with the share of values that matched. Propose \
 the class each table holds (a singular CamelCase label), what its columns mean, \
 and the relationships between tables: a column of one table whose values \
 identify rows of another table (its key). Only propose relationships the \
@@ -105,6 +107,7 @@ class ProposalRefused(ProposalError):
 
 def _sample(sources: Mapping[str, str | Path], rows: int) -> dict[str, Any]:
     from rhizodat.ingest import infer_schema, read_batches
+    from rhizodat.ingest.semantic import semantic_hints
 
     sample: dict[str, Any] = {}
     for name, source in sources.items():
@@ -117,6 +120,15 @@ def _sample(sources: Mapping[str, str | Path], rows: int) -> dict[str, Any]:
         sample[name] = {
             "columns": {c.name: c.type for c in schema.columns},
             "rows": head,
+            "semantic": {
+                h.column: {
+                    "kind": h.kind,
+                    "confidence": h.confidence,
+                    "personal": h.personal,
+                    "source": h.source,
+                }
+                for h in semantic_hints(source, schema)
+            },
         }
     return sample
 
