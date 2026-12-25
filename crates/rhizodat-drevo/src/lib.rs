@@ -70,6 +70,7 @@ pub const ADAPTER: Adapter = Adapter {
 
 pub mod parts;
 
+#[cfg(feature = "bolt")]
 mod bolt;
 #[cfg(feature = "embedded")]
 mod embedded;
@@ -332,11 +333,16 @@ fn open_backend(dsn: &str) -> Result<Arc<dyn Backend>, ConfigError> {
         )));
     }
     match parsed.transport() {
+        #[cfg(feature = "bolt")]
         Some("bolt") => Ok(Arc::new(bolt::Bolt::connect(&parsed)?)),
         #[cfg(feature = "embedded")]
         Some("embedded") => Ok(Arc::new(embedded::Embedded::open(parsed.path())?)),
         #[cfg(feature = "embedded")]
         Some("memory") => Ok(Arc::new(embedded::Embedded::open(None)?)),
+        #[cfg(not(feature = "bolt"))]
+        Some("bolt") => Err(ConfigError(format!(
+            "{parsed}: drevo over Bolt needs rhizodat-drevo built with the `bolt` feature"
+        ))),
         _ => Err(ConfigError(format!(
             "{parsed}: embedded drevo needs rhizodat-drevo built with the `embedded` feature"
         ))),

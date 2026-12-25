@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `rhizodat-units` has a cargo feature per store (`postgres`, `clickhouse`,
+  `iceberg`, `drevo-bolt`, `drevo-embedded`; all but the last on by default),
+  and `rhizodat-drevo` puts its Bolt client behind a default `bolt` feature.
+  Entities over one embedded drevo store build with
+  `--no-default-features --features drevo-embedded`, without any other
+  store's client (#146).
 - Hardening after an audit for typical AI-agent defects (catalogued in the
   `rust-ai-slop` knowledge graph):
   - `rhizodat-server` no longer shuts down at start when a signal handler

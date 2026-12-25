@@ -22,7 +22,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "clickhouse")]
 use rhizodat_clickhouse::ClickHouseStore;
+#[cfg(feature = "clickhouse")]
 use rhizodat_clickhouse::parts::{ChColumn, ClickHousePartSpec, ClickHouseParts};
 use rhizodat_core::clock::{HlcTimestamp, HybridLogicalClock};
 use rhizodat_core::coordinator::{CommitError, Outcome};
@@ -32,18 +34,39 @@ use rhizodat_core::journal::Journal;
 use rhizodat_core::rows::RowValue;
 use rhizodat_core::schema::{EntitySchema, SchemaPart, SchemaType, StoreKind};
 use rhizodat_core::store::{BoxError, Participant, Participants, VersionConflict};
+#[cfg(feature = "drevo")]
 use rhizodat_drevo::DrevoStore;
+#[cfg(feature = "drevo")]
 use rhizodat_drevo::parts::{DrevoPartSpec, DrevoParts, FieldKind as DrevoKind};
+#[cfg(feature = "iceberg")]
 use rhizodat_iceberg::IcebergBatches;
+#[cfg(feature = "iceberg")]
 use rhizodat_iceberg::parts::{FieldKind as IcebergKind, IcebergPartSpec, IcebergParts};
+#[cfg(feature = "postgres")]
 use rhizodat_postgres::parts::{ColumnType, PartSpec, PostgresParts};
+#[cfg(feature = "postgres")]
 use rhizodat_postgres::{PostgresRows, PostgresStore};
 use uuid::Uuid;
 
-use crate::{
-    ClickHousePending, DrevoPending, IcebergLake, IcebergPending, NativeStore, PostgresPending,
-    UnitError, commit,
-};
+#[cfg(feature = "clickhouse")]
+use crate::ClickHousePending;
+#[cfg(feature = "drevo")]
+use crate::DrevoPending;
+#[cfg(feature = "postgres")]
+use crate::PostgresPending;
+#[cfg(feature = "iceberg")]
+use crate::{IcebergLake, IcebergPending};
+use crate::{NativeStore, UnitError, commit};
+
+#[cfg(not(any(
+    feature = "postgres",
+    feature = "clickhouse",
+    feature = "drevo",
+    feature = "iceberg"
+)))]
+compile_error!(
+    "rhizodat-units needs at least one store feature: postgres, clickhouse, drevo or iceberg"
+);
 
 /// The valid-time fields, last in every part of a valid-time type.
 const VALIDITY: [&str; 2] = ["valid_from", "valid_to"];
@@ -139,6 +162,7 @@ impl std::error::Error for EntityError {
     }
 }
 
+#[cfg(any(feature = "postgres", feature = "clickhouse"))]
 fn store_error(e: impl Into<BoxError>) -> EntityError {
     EntityError::Store(e.into())
 }
@@ -147,12 +171,16 @@ fn store_error(e: impl Into<BoxError>) -> EntityError {
 #[derive(Clone)]
 pub enum PartStore {
     /// A PostgreSQL store.
+    #[cfg(feature = "postgres")]
     Postgres(Arc<PostgresStore>),
     /// A ClickHouse store.
+    #[cfg(feature = "clickhouse")]
     ClickHouse(Arc<ClickHouseStore>),
     /// A drevo store.
+    #[cfg(feature = "drevo")]
     Drevo(Arc<DrevoStore>),
     /// An Iceberg catalog (connected once per Unit of Work, inside its runtime).
+    #[cfg(feature = "iceberg")]
     Iceberg {
         /// The catalog DSN.
         dsn: Arc<str>,
@@ -166,24 +194,33 @@ impl PartStore {
     #[must_use]
     pub fn name(&self) -> String {
         match self {
+            #[cfg(feature = "postgres")]
             Self::Postgres(s) => s.name().to_owned(),
+            #[cfg(feature = "clickhouse")]
             Self::ClickHouse(s) => s.name().to_owned(),
+            #[cfg(feature = "drevo")]
             Self::Drevo(s) => s.name().to_owned(),
+            #[cfg(feature = "iceberg")]
             Self::Iceberg { name, .. } => name.to_string(),
         }
     }
 
     fn kind(&self) -> StoreKind {
         match self {
+            #[cfg(feature = "postgres")]
             Self::Postgres(_) => StoreKind::Postgres,
+            #[cfg(feature = "clickhouse")]
             Self::ClickHouse(_) => StoreKind::ClickHouse,
+            #[cfg(feature = "drevo")]
             Self::Drevo(_) => StoreKind::Drevo,
+            #[cfg(feature = "iceberg")]
             Self::Iceberg { .. } => StoreKind::Iceberg,
         }
     }
 }
 
 /// An Iceberg catalog, by its DSN and store name.
+#[cfg(feature = "iceberg")]
 #[derive(Clone)]
 struct Lake {
     dsn: Arc<str>,
@@ -193,9 +230,13 @@ struct Lake {
 /// A part's store and its spec in that store's terms: one value, so a spec
 /// can never meet a store of another kind.
 enum Bound {
+    #[cfg(feature = "postgres")]
     Postgres(Arc<PostgresStore>, PartSpec),
+    #[cfg(feature = "clickhouse")]
     ClickHouse(Arc<ClickHouseStore>, ClickHousePartSpec),
+    #[cfg(feature = "drevo")]
     Drevo(Arc<DrevoStore>, DrevoPartSpec),
+    #[cfg(feature = "iceberg")]
     Iceberg(Lake, IcebergPartSpec),
 }
 
@@ -216,6 +257,7 @@ fn bind(type_name: &str, part: &SchemaPart, store: &PartStore) -> Result<Bound, 
     };
     let fields = part.fields.iter();
     Ok(match store {
+        #[cfg(feature = "postgres")]
         PartStore::Postgres(s) if part.kind == StoreKind::Postgres => {
             let columns = fields
                 .map(|f| Ok((f.name.clone(), f.field_type.parse::<ColumnType>()?)))
@@ -225,6 +267,7 @@ fn bind(type_name: &str, part: &SchemaPart, store: &PartStore) -> Result<Bound, 
                 PartSpec::new(type_name, &part.table, columns).map_err(|e| refused(e.into()))?;
             Bound::Postgres(s.clone(), spec)
         }
+        #[cfg(feature = "clickhouse")]
         PartStore::ClickHouse(s) if part.kind == StoreKind::ClickHouse => {
             let columns = fields
                 .map(|f| Ok((f.name.clone(), f.field_type.parse::<ChColumn>()?)))
@@ -234,6 +277,7 @@ fn bind(type_name: &str, part: &SchemaPart, store: &PartStore) -> Result<Bound, 
                 .map_err(|e| refused(e.into()))?;
             Bound::ClickHouse(s.clone(), spec)
         }
+        #[cfg(feature = "drevo")]
         PartStore::Drevo(s) if part.kind == StoreKind::Drevo => {
             let columns = fields
                 .map(|f| {
@@ -246,6 +290,7 @@ fn bind(type_name: &str, part: &SchemaPart, store: &PartStore) -> Result<Bound, 
                 .map_err(|e| refused(e.into()))?;
             Bound::Drevo(s.clone(), spec)
         }
+        #[cfg(feature = "iceberg")]
         PartStore::Iceberg { dsn, name } if part.kind == StoreKind::Iceberg => {
             let columns = fields
                 .map(|f| Ok((f.name.clone(), f.field_type.parse::<IcebergKind>()?)))
@@ -580,17 +625,22 @@ impl Entities {
     ///
     /// [`EntityError::Store`] with the store's error.
     pub async fn install(&self) -> Result<(), EntityError> {
+        #[cfg(feature = "iceberg")]
         let mut lakes = Lakes::default();
         for t in self.types.values() {
             for part in &t.parts {
                 match &part.bound {
+                    #[cfg(feature = "postgres")]
                     Bound::Postgres(s, spec) => s.install_part(spec).await.map_err(store_error)?,
+                    #[cfg(feature = "clickhouse")]
                     Bound::ClickHouse(s, spec) => {
                         s.install_part(spec).await.map_err(store_error)?;
                     }
+                    #[cfg(feature = "drevo")]
                     Bound::Drevo(s, spec) => {
                         s.install_part(spec).await.map_err(EntityError::Store)?;
                     }
+                    #[cfg(feature = "iceberg")]
                     Bound::Iceberg(lake, spec) => {
                         let store = lakes.of(lake).connect().await.map_err(EntityError::Store)?;
                         store.install_part(spec).await.map_err(EntityError::Store)?;
@@ -690,9 +740,13 @@ impl Entities {
             .iter()
             .map(|(name, store)| -> (String, Arc<dyn Participant>) {
                 let participant: Arc<dyn Participant> = match store {
+                    #[cfg(feature = "postgres")]
                     PartStore::Postgres(s) => s.participant(),
+                    #[cfg(feature = "clickhouse")]
                     PartStore::ClickHouse(s) => s.participant(),
+                    #[cfg(feature = "drevo")]
                     PartStore::Drevo(s) => s.participant(),
+                    #[cfg(feature = "iceberg")]
                     PartStore::Iceberg { dsn, name } => IcebergPending {
                         lake: IcebergLake::new(dsn.clone(), name.clone()),
                         batches: IcebergBatches::new(),
@@ -719,6 +773,7 @@ async fn backoff(attempt: u32) {
 }
 
 /// The latest committed version of a part known at `known_at`.
+#[cfg_attr(not(feature = "iceberg"), allow(unused_variables))]
 async fn read(
     lakes: &mut Lakes,
     part: &Part,
@@ -726,21 +781,25 @@ async fn read(
     known_at: Option<i64>,
 ) -> Result<Option<Version>, EntityError> {
     Ok(match &part.bound {
+        #[cfg(feature = "postgres")]
         Bound::Postgres(s, spec) => s
             .read_part(spec, dat_id, known_at)
             .await
             .map_err(EntityError::Store)?
             .map(|v| committed!(v)),
+        #[cfg(feature = "clickhouse")]
         Bound::ClickHouse(s, spec) => s
             .read_part(spec, dat_id, known_at)
             .await
             .map_err(EntityError::Store)?
             .map(|v| committed!(v)),
+        #[cfg(feature = "drevo")]
         Bound::Drevo(s, spec) => s
             .read_part(spec, dat_id, known_at)
             .await
             .map_err(EntityError::Store)?
             .map(|v| committed!(v)),
+        #[cfg(feature = "iceberg")]
         Bound::Iceberg(lake, spec) => lakes
             .of(lake)
             .connect()
@@ -779,8 +838,9 @@ fn assemble(t: &EntityType, dat_id: Uuid, snap: &[Version]) -> Entity {
 
 /// The Iceberg catalogs of one Unit of Work (or one read), connected on first use.
 #[derive(Default)]
-struct Lakes(BTreeMap<String, IcebergLake>);
+struct Lakes(#[cfg(feature = "iceberg")] BTreeMap<String, IcebergLake>);
 
+#[cfg(feature = "iceberg")]
 impl Lakes {
     fn of(&mut self, lake: &Lake) -> &IcebergLake {
         self.0
@@ -801,9 +861,13 @@ enum Own {
 /// its store: a buffer can only ever hold its own kind's parts.
 #[derive(Default)]
 struct Buffers {
+    #[cfg(feature = "postgres")]
     postgres: BTreeMap<String, (Arc<PostgresStore>, PostgresParts)>,
+    #[cfg(feature = "clickhouse")]
     clickhouse: BTreeMap<String, (Arc<ClickHouseStore>, ClickHouseParts)>,
+    #[cfg(feature = "drevo")]
     drevo: BTreeMap<String, (Arc<DrevoStore>, DrevoParts)>,
+    #[cfg(feature = "iceberg")]
     iceberg: BTreeMap<String, (Lake, IcebergParts)>,
 }
 
@@ -993,19 +1057,28 @@ impl<'a> Unit<'a> {
 
     /// Buffer the entity's lock in every store of its parts that takes one
     /// (PostgreSQL and drevo; the others only compare), once per Unit of Work.
+    #[cfg_attr(
+        not(any(feature = "postgres", feature = "drevo")),
+        allow(unused_variables)
+    )]
     fn lock(&mut self, t: &EntityType, id: Uuid, expected: Option<i64>) {
         if !self.locked.insert((t.name.clone(), id)) {
             return;
         }
         for part in &t.parts {
             match &part.bound {
+                #[cfg(feature = "postgres")]
                 Bound::Postgres(s, spec) => {
                     slot(&mut self.buffers.postgres, &part.store, s).lock(spec, id, expected);
                 }
+                #[cfg(feature = "drevo")]
                 Bound::Drevo(s, spec) => {
                     slot(&mut self.buffers.drevo, &part.store, s).lock(spec, id, expected);
                 }
-                Bound::ClickHouse(..) | Bound::Iceberg(..) => {}
+                #[cfg(feature = "clickhouse")]
+                Bound::ClickHouse(..) => {}
+                #[cfg(feature = "iceberg")]
+                Bound::Iceberg(..) => {}
             }
         }
     }
@@ -1015,6 +1088,7 @@ impl<'a> Unit<'a> {
     fn own(&self, part: &Part, id: Uuid) -> Option<Own> {
         let (store, table) = (&part.store, &part.table);
         let own = match &part.bound {
+            #[cfg(feature = "postgres")]
             Bound::Postgres(..) => self
                 .buffers
                 .postgres
@@ -1022,6 +1096,7 @@ impl<'a> Unit<'a> {
                 .1
                 .latest(table, id)?
                 .map(|v| pending!(v)),
+            #[cfg(feature = "clickhouse")]
             Bound::ClickHouse(..) => self
                 .buffers
                 .clickhouse
@@ -1029,6 +1104,7 @@ impl<'a> Unit<'a> {
                 .1
                 .latest(table, id)?
                 .map(|v| pending!(v)),
+            #[cfg(feature = "drevo")]
             Bound::Drevo(..) => self
                 .buffers
                 .drevo
@@ -1036,6 +1112,7 @@ impl<'a> Unit<'a> {
                 .1
                 .latest(table, id)?
                 .map(|v| pending!(v)),
+            #[cfg(feature = "iceberg")]
             Bound::Iceberg(..) => self
                 .buffers
                 .iceberg
@@ -1095,15 +1172,19 @@ impl<'a> Unit<'a> {
         for (part, values) in t.parts.iter().zip(parts) {
             let b = &mut self.buffers;
             match &part.bound {
+                #[cfg(feature = "postgres")]
                 Bound::Postgres(s, spec) => slot(&mut b.postgres, &part.store, s)
                     .write(spec, id, values, created, deleted)
                     .map_err(|e| refused(e.into()))?,
+                #[cfg(feature = "clickhouse")]
                 Bound::ClickHouse(s, spec) => slot(&mut b.clickhouse, &part.store, s)
                     .write(spec, id, values, created, deleted)
                     .map_err(|e| refused(e.into()))?,
+                #[cfg(feature = "drevo")]
                 Bound::Drevo(s, spec) => slot(&mut b.drevo, &part.store, s)
                     .write(spec, id, values, created, deleted)
                     .map_err(|e| refused(e.into()))?,
+                #[cfg(feature = "iceberg")]
                 Bound::Iceberg(lake, spec) => slot(&mut b.iceberg, &part.store, lake)
                     .write(spec, id, values, created, deleted)
                     .map_err(|e| refused(e.into()))?,
@@ -1117,11 +1198,15 @@ impl<'a> Unit<'a> {
         for part in &t.parts {
             let b = &mut self.buffers;
             match &part.bound {
+                #[cfg(feature = "postgres")]
                 Bound::Postgres(s, spec) => slot(&mut b.postgres, &part.store, s).erase(spec, id),
+                #[cfg(feature = "clickhouse")]
                 Bound::ClickHouse(s, spec) => {
                     slot(&mut b.clickhouse, &part.store, s).erase(spec, id);
                 }
+                #[cfg(feature = "drevo")]
                 Bound::Drevo(s, spec) => slot(&mut b.drevo, &part.store, s).erase(spec, id),
+                #[cfg(feature = "iceberg")]
                 Bound::Iceberg(lake, spec) => {
                     slot(&mut b.iceberg, &part.store, lake).erase(spec, id);
                 }
@@ -1132,6 +1217,7 @@ impl<'a> Unit<'a> {
     /// The buffered stores, ready to commit.
     fn natives(&mut self) -> Vec<Arc<dyn NativeStore>> {
         let mut out: Vec<Arc<dyn NativeStore>> = Vec::new();
+        #[cfg(feature = "postgres")]
         for (store, parts) in self.buffers.postgres.values() {
             out.push(Arc::new(PostgresPending {
                 store: store.clone(),
@@ -1139,6 +1225,7 @@ impl<'a> Unit<'a> {
                 parts: parts.clone(),
             }));
         }
+        #[cfg(feature = "clickhouse")]
         for (store, parts) in self.buffers.clickhouse.values() {
             out.push(Arc::new(ClickHousePending {
                 store: store.clone(),
@@ -1146,6 +1233,7 @@ impl<'a> Unit<'a> {
                 parts: parts.clone(),
             }));
         }
+        #[cfg(feature = "drevo")]
         for (store, parts) in self.buffers.drevo.values() {
             out.push(Arc::new(DrevoPending {
                 store: store.clone(),
@@ -1153,6 +1241,7 @@ impl<'a> Unit<'a> {
                 parts: parts.clone(),
             }));
         }
+        #[cfg(feature = "iceberg")]
         for (lake, parts) in self.buffers.iceberg.values() {
             // the lake the reads connected, so the commit reuses its catalog
             out.push(Arc::new(IcebergPending {
@@ -1165,7 +1254,13 @@ impl<'a> Unit<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "postgres",
+    feature = "clickhouse",
+    feature = "drevo",
+    feature = "iceberg"
+))]
 mod tests {
     use super::*;
 
