@@ -275,13 +275,19 @@ def load_model(path: str | Path | None = None) -> RelationshipModel:
 def rank_relationships(
     tables: Mapping[str, Table], model: RelationshipModel, *, min_score: float = MIN_SCORE
 ) -> list[Ranked]:
-    """Every candidate scored, best first; accepted from ``min_score``."""
-    ranked = []
-    for c in candidates(tables):
-        scored = model.score(tables, c)
-        accepted = scored.score >= min_score
-        ranked.append(replace(scored, relationship=replace(scored.relationship, accepted=accepted)))
-    return sorted(ranked, key=lambda r: (-r.score, r.table, r.column, r.target))
+    """Every candidate scored, best first; accepted from ``min_score``, and only for
+    the best target of its column (a column refers to one table: ids 1..n of two
+    tables overlap)."""
+    scored = sorted(
+        (model.score(tables, c) for c in candidates(tables)),
+        key=lambda r: (-r.score, r.table, r.column, r.target),
+    )
+    ranked, seen = [], set()
+    for r in scored:
+        accepted = r.score >= min_score and (r.table, r.column) not in seen
+        seen.add((r.table, r.column))
+        ranked.append(replace(r, relationship=replace(r.relationship, accepted=accepted)))
+    return ranked
 
 
 def rule_relationships(tables: Mapping[str, Table]) -> list[Relationship]:
@@ -322,10 +328,11 @@ def _orphan(rng: random.Random, keys: Sequence[Any], style: str) -> Any:  # noqa
 def _reference_name(rng: random.Random, target: str, self_ref: bool) -> str:
     noun = singular(target)
     styles = [f"{noun}_id", f"{noun}_id", noun, f"{noun}_ref", f"{noun}Id", f"primary_{noun}"]
+    suffix = ("", "", "_id", "Id", "_ref")  # owner, owner_id, ownerId ...
     if target in PEOPLE:
-        styles += [rng.choice(sorted(ROLES)) for _ in range(4)]
+        styles += [rng.choice(sorted(ROLES)) + rng.choice(suffix) for _ in range(4)]
     if self_ref:
-        styles += [rng.choice(sorted(RELATIONS)) for _ in range(4)]
+        styles += [rng.choice(sorted(RELATIONS)) + rng.choice(suffix) for _ in range(4)]
     if rng.random() < 0.05:
         return rng.choice(("ref", "link", "fk1", "target"))
     return rng.choice(styles)

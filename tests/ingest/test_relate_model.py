@@ -199,3 +199,17 @@ def test_names_are_read_through_suffixes_case_and_prefixes(tmp_path: Path) -> No
         assert named["name_exact"] == 1.0, column
         assert named["key_is_text"] == 1.0
         assert named["integer_values"] == 0.0
+
+
+def test_a_column_refers_to_one_table(tmp_path: Path, model: RelationshipModel) -> None:
+    """Warehouses and people both have ids 1..20: a ``warehouse`` column meets both."""
+    people = write(tmp_path / "people.csv", "id,name", [f"{i},p{i}" for i in range(1, 21)])
+    warehouses = write(tmp_path / "warehouses.csv", "id,city", [f"{i},c{i}" for i in range(1, 21)])
+    items = write(
+        tmp_path / "items.csv", "id,warehouse", [f"{i},{i % 20 + 1}" for i in range(1, 61)]
+    )
+    tables = read_tables({"people": people, "warehouses": warehouses, "items": items})
+    ranked = [r for r in rank_relationships(tables, model) if r.column == "warehouse"]
+    assert {"people", "warehouses"} <= {r.target for r in ranked}
+    assert accepted(ranked) == {("items", "warehouse", "warehouses")}
+    assert ranked[0].target == "warehouses"

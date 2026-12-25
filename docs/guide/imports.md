@@ -148,20 +148,21 @@ features drove each score:
 
 ```
 rhizodat relate people.csv bugs.csv --store graph --dry-run --rank
-+ bugs.owner -> people.id  40/40  score 0.94 (role_names_people +2.9, quantity_name +2.2, target_reach +1.5)
-- bugs.owner -> bugs.id  40/40  score 0.12 (quantity_name +2.2, coverage +1.4, name_contains -1.3)
-- bugs.votes -> people.id  40/40  score 0.02 (quantity_name -1.9, target_reach +1.6, coverage +1.4)
-- bugs.votes -> bugs.id  40/40  score 0.00 (quantity_name -1.9, coverage +1.4, name_contains -1.3)
++ bugs.owner -> people.id  40/40  score 1.00 (role_names_people +5.3, quantity_name +2.6, target_reach +2.2)
+- bugs.owner -> bugs.id  40/40  score 0.21 (quantity_name +2.6, coverage +1.5, name_contains -1.5)
+- bugs.votes -> people.id  40/40  score 0.05 (target_reach +2.4, quantity_name -2.2, coverage +1.5)
+- bugs.votes -> bugs.id  40/40  score 0.00 (quantity_name -2.2, coverage +1.5, name_contains -1.5)
 ```
 
 Each push is in log-odds: `votes` is named like a quantity, which outweighs
 its values all being people ids.
 
-A relationship is accepted from `--min-score` (0.5); a person still reviews
+A relationship is accepted from `--min-score` (0.5), for the best target of
+its column only (ids 1..n of two tables overlap); a person still reviews
 the dry run before loading. The ranker is a logistic regression shipped as
 JSON weights (`rhizodat-relate@1`), so scoring needs no extra package; on 240
 held-out synthetic schemas (misnamed references, orphans, missing values,
-quantity columns among the key range) it reaches precision 0.997 and recall
-0.961, against the name rule's 1.000 and 0.489. The schemas are drawn like
+quantity columns among the key range) it reaches precision 0.999 and recall
+0.987, against the name rule's 0.996 and 0.537. The schemas are drawn like
 the training ones, so these are upper bounds. Retrain with the `relate-ml`
 extra: `python -m rhizodat.ingest.relate_model --out ranker.json`.
