@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- rhizodat-ontology: `propose --prefilter` (`propose(..., ranker=)`) settles
+  the candidates the relationship ranker scores outside a band (0.05-0.95)
+  locally and asks the model only about the rest, with 5 sample rows instead
+  of 20; each relationship says whether the ranker or the model proposed it,
+  `rejected` lists the ranker's rejections, provenance records the ranker,
+  the band and the tokens used. `python -m rhizodat_ontology.bench` measures
+  it (offline: prompt 56 % shorter, 4164 → 257 candidates for the model,
+  settled decisions agree with the labels). Prompt version 3 (#140).
 - An optional ranker for inferred relationships
   (`rhizodat.ingest.relate_model`, `rhizodat relate --rank`): scores every
   column whose values meet a table's keys from names and values, finds

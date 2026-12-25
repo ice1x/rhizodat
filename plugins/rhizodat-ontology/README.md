@@ -14,6 +14,9 @@ rhizodat-ontology propose customers.csv orders.csv -o proposal.json
 RHIZODAT_STORE_GRAPH=drevo+bolt://... rhizodat-ontology apply proposal.json --store graph
 ```
 
+`--prefilter` settles the relationships the local ranker is sure of
+(`rhizodat-relate@1`) and asks the model only about the rest.
+
 It is a plugin, not part of rhizodat, because a model's answer is not
 deterministic. The proposal records the model, the prompt version and a hash
 of the data sample it saw, so a result can be traced.

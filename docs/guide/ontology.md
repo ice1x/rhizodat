@@ -17,10 +17,51 @@ proposal keeps:
 
 - `provenance`: the model asked, the model that answered (a refusal may have
   been served by a fallback model), the prompt version, a SHA-256 of the
-  sample it saw and the time;
+  sample it saw, the time and the tokens used;
 - `classes` and `relationships` (every one with `"accepted": false`);
 - `dropped`: relationships on tables or columns the data does not have;
 - `notes`: what the model was unsure of.
+
+## Settling the obvious locally
+
+Most candidate relationships are obvious one way or the other: `customer_id`
+of orders refers to customers, a `severity` of 1..5 does not refer to people
+whatever ids they have. `--prefilter` lets the local
+[relationship ranker](imports.md#graphs-from-several-tables) settle those
+before the model is asked:
+
+```bash
+rhizodat-ontology propose people.csv bugs.csv comments.csv -o proposal.json --prefilter
+```
+
+After the usual summary it prints how many relationships the ranker settled
+and how many it rejected.
+
+- A candidate the ranker scores above the band's top (0.95) joins the
+  proposal with `"source": "rhizodat-relate@1"`, its score as the confidence
+  and the features that drove it as the reason; one below the band's bottom
+  (0.05) is listed under `rejected`. The ranker read every row, so the model
+  is shown 5 rows per table instead of 20.
+- Only the candidates in between go to the model, with the settled ones named
+  so it does not propose them again (if it does, they are `dropped`). Its own
+  relationships carry `"source": "model"`.
+- `provenance.ranker` records the ranker, a hash of its training data and the
+  band; `--band LOW,HIGH` changes the band. Everything still starts
+  unaccepted: a person decides.
+
+The default band is the widest at which every decision the ranker settled
+agreed with the labels on its held-out benchmark. `python -m
+rhizodat_ontology.bench --schemas 240` measures it, on synthetic schemas:
+
+| | prompt | candidates for the model | settled locally | agreement |
+|---|---|---|---|---|
+| without the pre-filter | 1.63 M chars | 4164 | 0 | |
+| with it | 0.72 M chars (56 % shorter) | 257 | 3907 | 1.0000 |
+
+`--live` also asks the model, once per schema with and once without the
+pre-filter, and reports the tokens used and each mode's precision and recall
+against the labels. It spends tokens, so it is not run in CI. Without
+`--prefilter`, proposals are made as before.
 
 ## Review, then apply
 

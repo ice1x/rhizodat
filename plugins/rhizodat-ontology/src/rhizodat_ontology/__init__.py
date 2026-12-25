@@ -7,6 +7,13 @@ reason. The answer is constrained to a JSON schema. The proposal keeps the
 model that answered, the prompt version and a hash of the sample, and drops
 (listing them) relationships on tables or columns the data does not have.
 
+With ``ranker`` (:mod:`rhizodat.ingest.relate_model`), candidates the local
+ranker is sure of, either way (outside ``band``), are settled before the model
+is asked: references it is sure of join the proposal under its name, the rest
+are listed as rejected, and only the unclear ones go to the model, with fewer
+sample rows (the ranker read every row). Each relationship says which of the
+two proposed it.
+
 Every relationship starts with ``"accepted": false``. ``apply`` loads only the
 accepted ones, each checked against the data (``rhizodat.ingest.relate.
 measure``), through rhizodat's deterministic graph import. Nothing the model
@@ -17,26 +24,36 @@ import datetime as dt
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from rhizodat import Rhizodat
     from rhizodat.ingest import TablesGraphReport
+    from rhizodat.ingest.relate_model import RelationshipModel
 
 __all__ = [
+    "BAND",
     "MODEL",
     "PROMPT_VERSION",
     "ProposalError",
     "ProposalRefused",
+    "Request",
     "accepted_relationships",
     "apply",
     "propose",
+    "request",
 ]
 
 MODEL = "claude-opus-5-5"
-PROMPT_VERSION = "2"
+PROMPT_VERSION = "3"
 FORMAT = 1
+BAND = (0.05, 0.95)
+"""Ranker scores in between go to the model. The widest band whose settled decisions
+all agreed with the truth on the ranker's held-out benchmark (94 % of candidates
+settled; see ``python -m rhizodat_ontology.bench``)."""
+SAMPLE_ROWS, SAMPLE_ROWS_RANKED = 20, 5
 
 SYSTEM = """\
 You design graph ontologies for data exported from business systems. You are \
@@ -48,7 +65,11 @@ and the relationships between tables: a column of one table whose values \
 identify rows of another table (its key). Only propose relationships the \
 columns and rows support; give each a confidence from 0 to 1 and the evidence \
 in one sentence. A person reviews your proposal before anything is loaded, so \
-say what you are unsure of in the notes rather than guessing."""
+say what you are unsure of in the notes rather than guessing. If relationships \
+are listed after the tables, a local ranker that read every row has already \
+"settled" some: do not propose those again; judge the "candidates" (a column, a \
+table, how many values matched its keys), and propose others only on clear \
+evidence."""
 
 _PROPERTY = {
     "type": "object",
@@ -133,6 +154,75 @@ def _sample(sources: Mapping[str, str | Path], rows: int) -> dict[str, Any]:
     return sample
 
 
+def _prefilter(
+    sources: Mapping[str, str | Path], ranker: "RelationshipModel", band: tuple[float, float]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The ranker's references, its rejections, and the candidates left for the model."""
+    from rhizodat.ingest.relate import _edge_type, read_tables
+    from rhizodat.ingest.relate_model import rank_relationships
+
+    low, high = band
+    settled, rejected, unclear = [], [], []
+    for r in rank_relationships(read_tables(sources), ranker, min_score=high):
+        where = {"table": r.table, "column": r.column, "target": r.target}
+        measured = {"matched": r.relationship.matched, "total": r.relationship.total}
+        if r.accepted and r.score > high:
+            pushes = ", ".join(f"{f} {v:+.1f}" for f, v in r.drivers)
+            settled.append(
+                {
+                    **where,
+                    "name": _edge_type(r.column),
+                    "confidence": r.score,
+                    "reason": f"{measured['matched']}/{measured['total']} values match; {pushes}",
+                    "source": r.source,
+                }
+            )
+        elif r.score < low:
+            rejected.append({**where, "score": r.score, "source": r.source})
+        else:
+            unclear.append({**where, **measured})
+    return settled, rejected, unclear
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    """What :func:`propose` sends, before it is sent."""
+
+    content: str
+    sample: dict[str, Any]
+    sample_text: str
+    settled: list[dict[str, Any]]
+    rejected: list[dict[str, Any]]
+    unclear: list[dict[str, Any]]
+
+
+def request(
+    sources: Mapping[str, str | Path],
+    *,
+    sample_rows: int | None = None,
+    ranker: "RelationshipModel | None" = None,
+    band: tuple[float, float] = BAND,
+) -> Request:
+    """The message :func:`propose` would send for ``sources``; nothing is sent."""
+    if not 0 <= band[0] <= band[1] <= 1:
+        raise ValueError(f"band {band}: expected 0 <= low <= high <= 1")
+    rows = sample_rows or (SAMPLE_ROWS_RANKED if ranker else SAMPLE_ROWS)
+    sample = _sample(sources, rows)
+    text = json.dumps(sample, default=str, ensure_ascii=False, sort_keys=True)
+    content = f"The tables, as JSON:\n\n{text}"
+    settled: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    unclear: list[dict[str, Any]] = []
+    if ranker is not None:
+        settled, rejected, unclear = _prefilter(sources, ranker, band)
+        relations = {
+            "settled": [f"{r['table']}.{r['column']} -> {r['target']}" for r in settled],
+            "candidates": unclear,
+        }
+        content += "\n\nRelationships, as JSON:\n\n" + json.dumps(relations, sort_keys=True)
+    return Request(content, sample, text, settled, rejected, unclear)
+
+
 def _client() -> Any:  # noqa: ANN401 - anthropic.Anthropic
     import anthropic
 
@@ -144,17 +234,24 @@ def propose(
     *,
     client: Any = None,  # noqa: ANN401 - an anthropic.Anthropic, or a stand-in in tests
     model: str = MODEL,
-    sample_rows: int = 20,
+    sample_rows: int | None = None,
     effort: str = "high",
+    ranker: "RelationshipModel | None" = None,
+    band: tuple[float, float] = BAND,
 ) -> dict[str, Any]:
-    """A proposal for the tables in ``sources`` (name → file), to review and accept."""
-    sample = _sample(sources, sample_rows)
-    text = json.dumps(sample, default=str, ensure_ascii=False, sort_keys=True)
+    """A proposal for the tables in ``sources`` (name → file), to review and accept.
+
+    ``ranker`` settles the candidates it scores outside ``band`` locally; without
+    it every relationship comes from the model. ``sample_rows`` defaults to 20,
+    or 5 with a ranker.
+    """
+    asked = request(sources, sample_rows=sample_rows, ranker=ranker, band=band)
+    sample, text, settled, rejected = asked.sample, asked.sample_text, asked.settled, asked.rejected
     response = (client or _client()).beta.messages.create(
         model=model,
         max_tokens=16000,
         system=SYSTEM,
-        messages=[{"role": "user", "content": f"The tables, as JSON:\n\n{text}"}],
+        messages=[{"role": "user", "content": asked.content}],
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
@@ -171,29 +268,47 @@ def propose(
         raise ProposalError("the answer is not JSON") from None
 
     columns = {name: set(t["columns"]) for name, t in sample.items()}
-    kept, dropped = [], []
+    kept: list[dict[str, Any]] = [{**r, "accepted": False} for r in settled]
+    dropped = []
+    decided = {(r["table"], r["column"], r["target"]) for r in settled + rejected}
     for rel in found.get("relationships", []):
         problem = None
-        if rel["table"] not in columns or rel["target"] not in columns:
+        if (rel["table"], rel["column"], rel["target"]) in decided:
+            problem = "settled by the ranker"
+        elif rel["table"] not in columns or rel["target"] not in columns:
             problem = f"no table {rel['table'] if rel['table'] not in columns else rel['target']}"
         elif rel["column"] not in columns[rel["table"]]:
             problem = f"no column {rel['column']} in {rel['table']}"
         if problem:
             dropped.append(f"{rel['table']}.{rel['column']} -> {rel['target']}: {problem}")
         else:
-            kept.append({**rel, "accepted": False})
+            kept.append({**rel, "source": "model", "accepted": False})
+    provenance: dict[str, Any] = {
+        "model": model,
+        "served_by": getattr(response, "model", model),
+        "prompt_version": PROMPT_VERSION,
+        "sample_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "created_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+    }
+    if ranker is not None:
+        provenance["ranker"] = {
+            "source": ranker.source,
+            "trained_on": ranker.linear.trained_on,
+            "band": list(band),
+        }
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        provenance["tokens"] = {
+            "input": getattr(usage, "input_tokens", None),
+            "output": getattr(usage, "output_tokens", None),
+        }
     return {
         "format": FORMAT,
-        "provenance": {
-            "model": model,
-            "served_by": getattr(response, "model", model),
-            "prompt_version": PROMPT_VERSION,
-            "sample_sha256": hashlib.sha256(text.encode()).hexdigest(),
-            "created_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        },
+        "provenance": provenance,
         "tables": {name: str(path) for name, path in sources.items()},
         "classes": [c for c in found.get("classes", []) if c["table"] in columns],
         "relationships": kept,
+        "rejected": rejected,
         "dropped": dropped,
         "notes": found.get("notes", ""),
     }

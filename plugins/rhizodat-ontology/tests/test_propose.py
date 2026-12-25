@@ -9,6 +9,7 @@ against the data. The client here is a stand-in: no request leaves the test.
 """
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -149,7 +150,7 @@ def test_the_model_sees_what_the_rules_found_in_each_column(tmp_path: Path, fake
         "email": {"kind": "email", "confidence": 1.0, "personal": True, "source": "rules"}
     }
     assert "semantic" in call["system"]
-    assert PROMPT_VERSION == "2"
+    assert PROMPT_VERSION == "3"
 
 
 def test_the_sample_hash_follows_the_data(exports: dict[str, Path]) -> None:
@@ -232,3 +233,166 @@ def test_the_cli_proposes_and_applies(
     monkeypatch.setattr(rhizodat_ontology, "_client", lambda: client(stop_reason="refusal"))
     assert main(["propose", *map(str, exports.values()), "-o", str(out)]) == 1
     assert main(["apply", str(tmp_path / "missing.json"), "--store", "graph"]) == 2
+
+
+# --- the local pre-filter (#140) -----------------------------------------------------------
+
+
+@pytest.fixture
+def tracker(tmp_path: Path, faker: Faker) -> dict[str, Path]:
+    """People and bugs: a reporter id (clearly a person), a severity (clearly not), and
+    a ``ref`` column half of whose values are people ids (unclear)."""
+    return {
+        "people": write(
+            tmp_path / "people.csv", "id,name", [f'{i},"{faker.name()}"' for i in range(1, 31)]
+        ),
+        "bugs": write(
+            tmp_path / "bugs.csv",
+            "id,title,reporter_id,severity,ref",
+            [
+                f'{i},"{faker.sentence()}",{faker.random_int(1, 30)},{faker.random_int(1, 5)},'
+                f"{faker.random_int(1, 30) if i % 2 else faker.random_int(500, 900)}"
+                for i in range(1, 81)
+            ],
+        ),
+    }
+
+
+def _request(call: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    tables_part, _, relations_part = call["messages"][0]["content"].partition(
+        "\n\nRelationships, as JSON:\n\n"
+    )
+    return json.loads(tables_part.split("\n", 1)[1]), json.loads(relations_part)
+
+
+REPORTER_TOO = {
+    **ANSWER,
+    "relationships": [
+        {
+            "table": "bugs",
+            "column": "reporter_id",
+            "target": "people",
+            "name": "reported_by",
+            "confidence": 0.8,
+            "reason": "reporters are people",
+        },
+        {
+            "table": "bugs",
+            "column": "ref",
+            "target": "people",
+            "name": "refers_to",
+            "confidence": 0.3,
+            "reason": "half the values are people ids",
+        },
+    ],
+}
+
+
+def test_the_ranker_settles_what_it_is_sure_of_and_asks_about_the_rest(
+    tracker: dict[str, Path],
+) -> None:
+    from rhizodat.ingest.relate_model import load_model
+
+    ranker = load_model()
+    c = client(REPORTER_TOO)
+    proposal = propose(tracker, client=c, ranker=ranker)
+
+    [call] = c.messages_.calls
+    sample, relations = _request(call)
+    assert relations["settled"] == ["bugs.reporter_id -> people"]
+    asked = {(r["table"], r["column"], r["target"]) for r in relations["candidates"]}
+    assert ("bugs", "ref", "people") in asked
+    assert ("bugs", "reporter_id", "people") not in asked
+    assert ("bugs", "severity", "people") not in asked
+    assert len(sample["bugs"]["rows"]) == 5, "fewer rows: the ranker read all of them"
+    assert "candidates" in call["system"]
+
+    by = {(r["table"], r["column"], r["target"]): r for r in proposal["relationships"]}
+    reporter = by[("bugs", "reporter_id", "people")]
+    assert reporter["source"] == "rhizodat-relate@1"
+    assert reporter["confidence"] >= 0.95
+    assert reporter["accepted"] is False, "a person still decides"
+    assert by[("bugs", "ref", "people")]["source"] == "model"
+    assert any(
+        "bugs.reporter_id -> people: settled by the ranker" in d for d in proposal["dropped"]
+    )
+    rejected = {(r["table"], r["column"], r["target"]) for r in proposal["rejected"]}
+    assert ("bugs", "severity", "people") in rejected
+    assert all(r["score"] <= 0.05 for r in proposal["rejected"])
+    assert proposal["provenance"]["ranker"] == {
+        "source": "rhizodat-relate@1",
+        "trained_on": ranker.linear.trained_on,
+        "band": [0.05, 0.95],
+    }
+
+
+def test_the_band_decides_how_much_is_settled(tracker: dict[str, Path]) -> None:
+    from rhizodat.ingest.relate_model import load_model
+
+    ranker = load_model()
+    c = client(REPORTER_TOO)
+    proposal = propose(tracker, client=c, ranker=ranker, band=(0.0, 1.0), sample_rows=20)
+    _, relations = _request(c.messages_.calls[0])
+    assert relations["settled"] == []
+    assert len(relations["candidates"]) >= 3
+    assert proposal["rejected"] == []
+    assert {r["source"] for r in proposal["relationships"]} == {"model"}
+    with pytest.raises(ValueError, match="band"):
+        propose(tracker, client=client(), ranker=ranker, band=(0.9, 0.1))
+
+
+def test_without_a_ranker_nothing_changes(exports: dict[str, Path]) -> None:
+    c = client()
+    proposal = propose(exports, client=c)
+    content = c.messages_.calls[0]["messages"][0]["content"]
+    assert "Relationships, as JSON" not in content
+    assert len(json.loads(content.split("\n", 1)[1])["bugs"]["rows"]) == 20
+    assert "ranker" not in proposal["provenance"]
+    assert proposal["rejected"] == []
+    assert {r["source"] for r in proposal["relationships"]} == {"model"}
+
+
+def test_the_cli_prefilters_when_asked(
+    tracker: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import rhizodat_ontology
+    from rhizodat_ontology.cli import main
+
+    c = client(REPORTER_TOO)
+    monkeypatch.setattr(rhizodat_ontology, "_client", lambda: c)
+    out = tmp_path / "proposal.json"
+    files = [str(p) for p in tracker.values()]
+    assert main(["propose", *files, "-o", str(out), "--prefilter"]) == 0
+    printed = capsys.readouterr().out
+    assert re.search(r"1 settled by rhizodat-relate@1, \d+ rejected by it", printed)
+    assert json.loads(out.read_text())["provenance"]["ranker"]["band"] == [0.05, 0.95]
+
+    assert main(["propose", *files, "-o", str(out), "--prefilter", "--band", "0,1"]) == 0
+    assert "0 settled by" in capsys.readouterr().out
+    assert main(["propose", *files, "-o", str(out), "--prefilter", "--band", "x"]) == 2
+    assert "cannot use the pre-filter" in capsys.readouterr().err
+    bad = ["propose", *files, "-o", str(out), "--prefilter", str(tmp_path / "no.json")]
+    assert main(bad) == 2
+    assert main(["propose", *files, "-o", str(out), "--prefilter", "--band", "0.9,0.1"]) == 2
+    assert "band" in capsys.readouterr().err
+
+
+def test_the_benchmark_measures_both_modes(capsys: pytest.CaptureFixture[str]) -> None:
+    from rhizodat_ontology.bench import main
+
+    assert main(["--schemas", "8"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("8 schemas, ")
+    assert lines[1].startswith("without the pre-filter: prompt ")
+    assert "agreement" in lines[2]
+    assert re.fullmatch(r"prompt -?\d+% shorter", lines[3])
+
+    empty = client({"classes": [], "relationships": [], "notes": ""})
+    assert main(["--schemas", "3", "--live"], client=empty) == 0
+    live = capsys.readouterr().out.splitlines()
+    assert "tokens in" in live[1]
+    assert "precision" in live[2]
+    assert len(empty.messages_.calls) == 6, "one request per schema and mode"
