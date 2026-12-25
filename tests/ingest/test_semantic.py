@@ -109,6 +109,10 @@ def test_text_names_and_numbers_have_no_meaning(faker: Faker) -> None:
     assert detect([faker.name() for _ in range(100)]) is None
     # order numbers are not phone numbers: no separator, no leading +
     assert detect([str(faker.random_int(10_000_000, 99_999_999)) for _ in range(100)]) is None
+    # dates are digits and separators, not phone numbers
+    assert detect([faker.date() for _ in range(50)]) is None
+    assert detect([faker.date_object().strftime("%d.%m.%Y") for _ in range(50)]) is None
+    assert detect([faker.date_object().strftime("%m/%d/%Y") for _ in range(50)]) is None
     # lower-case words that happen to be codes ("it", "no") are not countries
     assert detect(["it", "no", "is", "be", "me", "my", "in", "at", "by", "do"] * 10) is None
 

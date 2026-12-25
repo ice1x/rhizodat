@@ -104,6 +104,8 @@ _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}
 _IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
 _PHONE = re.compile(r"\+?[0-9(][0-9 ()./-]{5,22}[0-9]")
 _EXTENSION = re.compile(r"\s*(?:x|ext\.?)\s*[0-9]{1,6}$", re.IGNORECASE)
+# dates are digits and separators too: 1982-11-14, 14.11.1982, 11/14/1982
+_DATE = re.compile(r"[0-9]{4}[-./][0-9]{1,2}[-./][0-9]{1,2}|[0-9]{1,2}[-./][0-9]{1,2}[-./][0-9]{4}")
 
 
 def _is_iban(value: str) -> bool:
@@ -117,7 +119,7 @@ def _is_iban(value: str) -> bool:
 
 def _is_phone(value: str) -> bool:
     number = _EXTENSION.sub("", value)
-    if not _PHONE.fullmatch(number):
+    if not _PHONE.fullmatch(number) or _DATE.fullmatch(number):
         return False
     digits = sum(ch.isdigit() for ch in number)
     # a bare run of digits is as likely an order number: a phone number is
