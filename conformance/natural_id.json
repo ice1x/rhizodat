@@ -1,0 +1,42 @@
+{
+  "description": "A dat_id made from a natural key: UUIDv5 (RFC 9562, section 5.5, SHA-1) in the rhizodat namespace over the UTF-8 bytes of type_name, a NUL byte, then key. The namespace is UUIDv5(NAMESPACE_URL, \"https://github.com/ice1x/rhizodat#natural-key\"). Entity type names hold no NUL, so the first NUL ends the type name and a key may contain any character. Expected values come from an independent UUIDv5 implementation (CPython's uuid.uuid5).",
+  "namespace": "f359eeb3-a705-58a6-8732-1a924594a55a",
+  "cases": [
+    {
+      "name": "a name",
+      "type_name": "dv.Name",
+      "key": "parse_dsn",
+      "dat_id": "376aa569-2695-5d92-9b27-127ffd096cc4"
+    },
+    {
+      "name": "same key, another type",
+      "type_name": "dv.Example",
+      "key": "parse_dsn",
+      "dat_id": "48a2a0b7-f92a-57d5-967a-a8dc1d510843"
+    },
+    {
+      "name": "a content hash as the key",
+      "type_name": "dv.Node",
+      "key": "b3:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "dat_id": "661eef6a-b3e6-5ebc-a0aa-fa0a7ee3154b"
+    },
+    {
+      "name": "non-ASCII key (UTF-8)",
+      "type_name": "crm.Customer",
+      "key": "Łukasz Ёлкин",
+      "dat_id": "16367580-e7b6-538a-b370-6de951c36398"
+    },
+    {
+      "name": "empty key",
+      "type_name": "dv.Name",
+      "key": "",
+      "dat_id": "88f23af7-dc2d-558a-b148-257b17bb7066"
+    },
+    {
+      "name": "the key holds the separator",
+      "type_name": "dv.Name",
+      "key": "a\u0000b",
+      "dat_id": "9ae3652e-95c2-5a8a-a734-501659f12810"
+    }
+  ]
+}

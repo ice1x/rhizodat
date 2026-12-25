@@ -175,9 +175,40 @@ pub fn timestamp_ms(value: Uuid) -> Option<u64> {
     is_uuid7(value).then(|| u64::try_from(value.as_u128() >> 80).unwrap_or(u64::MAX))
 }
 
+/// The namespace of [`natural_id`]:
+/// UUIDv5(`NAMESPACE_URL`, `"https://github.com/ice1x/rhizodat#natural-key"`).
+pub const NATURAL_NAMESPACE: Uuid = Uuid::from_u128(0xf359_eeb3_a705_58a6_8732_1a92_4594_a55a);
+
+/// The `dat_id` of the entity of type `type_name` whose natural key is `key`
+/// (a name, a content hash): UUIDv5 in [`NATURAL_NAMESPACE`] over
+/// `type_name`, a NUL byte, then `key`. The same key gives the same id in
+/// every implementation (`conformance/natural_id.json`), and the same key of
+/// two types gives two ids.
+#[must_use]
+pub fn natural_id(type_name: &str, key: &str) -> Uuid {
+    let mut name = Vec::with_capacity(type_name.len() + 1 + key.len());
+    name.extend_from_slice(type_name.as_bytes());
+    name.push(0);
+    name.extend_from_slice(key.as_bytes());
+    Uuid::new_v5(&NATURAL_NAMESPACE, &name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_natural_namespace_is_derived_from_its_url() {
+        let derived = Uuid::new_v5(
+            &Uuid::NAMESPACE_URL,
+            b"https://github.com/ice1x/rhizodat#natural-key",
+        );
+        assert_eq!(NATURAL_NAMESPACE, derived);
+        let id = natural_id("dv.Name", "parse_dsn");
+        assert_eq!(id.get_version_num(), 5);
+        assert_eq!(id, natural_id("dv.Name", "parse_dsn"));
+        assert_ne!(id, natural_id("dv.Example", "parse_dsn"));
+    }
 
     #[test]
     fn system_ids_are_uuid7_and_strictly_increasing() {

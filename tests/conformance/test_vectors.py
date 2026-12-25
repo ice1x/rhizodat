@@ -33,7 +33,7 @@ from rhizodat.core.document import (
     Write,
 )
 from rhizodat.core.dsn import DSNError, parse_dsn
-from rhizodat.core.identity import IdGenerator
+from rhizodat.core.identity import NATURAL_NAMESPACE, IdGenerator, natural_id
 from rhizodat.core.journal import (
     BranchRecord,
     State,
@@ -237,6 +237,20 @@ def test_dsn(case: dict[str, Any]) -> None:
     assert got == expect
 
 
+# --- natural keys ----------------------------------------------------------------------
+
+NATURAL = load("natural_id.json")
+
+
+def test_natural_namespace() -> None:
+    assert str(NATURAL_NAMESPACE) == NATURAL["namespace"]
+
+
+@pytest.mark.parametrize("case", NATURAL["cases"], ids=ids(NATURAL["cases"]))
+def test_natural_id(case: dict[str, Any]) -> None:
+    assert str(natural_id(case["type_name"], case["key"])) == case["dat_id"]
+
+
 def test_every_vector_file_is_exercised() -> None:
     used = {
         "uuid7.json",
@@ -251,6 +265,7 @@ def test_every_vector_file_is_exercised() -> None:
         "migrations.json",
         "unit_document.json",
         "entity_schema.json",
+        "natural_id.json",
     }
     assert {p.name for p in VECTORS.glob("*.json")} == used
 

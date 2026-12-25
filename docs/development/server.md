@@ -236,6 +236,19 @@ whose latest version (known at `known_at`) is not a soft delete, ordered by
 version of the part holding that field, so its cost grows with the type's
 history; each match is then read as `get` reads it.
 
+An entity whose identity is a natural key (a name, a content hash) takes
+`rhizodat_core::identity::natural_id(type, key)` as its `dat_id`
+(`rhizodat.core.identity.natural_id` in Python): UUIDv5 over the type and
+the key, the same in every implementation (`conformance/natural_id.json`),
+so a second `add` of the same key is `Exists`.
+
+A caller without an async runtime wraps the entities in
+`BlockingEntities::new(entities)`: the same calls (`install`, `run`, `get`,
+`versions`, `list`), each blocking on the wrapper's own current-thread
+runtime. Called from inside a runtime they return `EntityError::InRuntime`
+instead of blocking it (use `Entities` there); dropping the wrapper is safe
+anywhere.
+
 Each store is a cargo feature of `rhizodat-units`: `postgres`, `clickhouse`,
 `iceberg` and `drevo` (with its transport, `drevo-bolt` and/or
 `drevo-embedded`). All but `drevo-embedded` are on by default. A tool that keeps its

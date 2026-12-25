@@ -559,7 +559,7 @@ fn refusal(e: &EntityError) -> (StatusCode, UnitOutcome, Value) {
             UnitOutcome::InDoubt,
             json!({"error": "in_doubt", "message": message, "dat_txn": dat_txn.to_string()}),
         ),
-        EntityError::Internal(_) => (
+        EntityError::Internal(_) | EntityError::InRuntime => (
             StatusCode::INTERNAL_SERVER_ERROR,
             UnitOutcome::Internal,
             json!({"error": "internal", "message": message, "retryable": true}),
@@ -647,6 +647,7 @@ mod tests {
                 "invalid",
             ),
             (EntityError::Internal("clock".into()), 500, "internal"),
+            (EntityError::InRuntime, 500, "internal"),
             (EntityError::Schema("x".into()), 422, "invalid"),
             (EntityError::Exists("x".into()), 422, "exists"),
             (EntityError::NotFound("x".into()), 422, "not_found"),

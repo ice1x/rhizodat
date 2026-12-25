@@ -10,13 +10,14 @@ use rhizodat_core::clock::HybridLogicalClock;
 use rhizodat_core::coordinator::Outcome;
 use rhizodat_core::document::UnitDocument;
 use rhizodat_core::identity::IdGenerator;
+use rhizodat_core::identity::natural_id;
 use rhizodat_core::rows::RowValue;
 use rhizodat_core::schema::EntitySchema;
 use rhizodat_drevo::DrevoStore;
-use rhizodat_units::entities::{Entities, EntityError, Options, PartStore};
+use rhizodat_units::entities::{BlockingEntities, Entities, EntityError, Options, PartStore};
 use serde_json::{Value, json};
 
-async fn entities() -> Entities {
+fn unstarted() -> Entities {
     let schema = json!({"v": 1, "types": [
         {"type": "dv.Name", "valid_time": false, "soft_delete": {"window_ms": null}, "parts": [
             {"store": "graph", "kind": "drevo", "table": "dv_name", "fields": [
@@ -24,14 +25,18 @@ async fn entities() -> Entities {
                 {"name": "status", "type": "native"}]}]}]});
     let schema = EntitySchema::decode(schema.to_string().as_bytes()).unwrap();
     let graph = DrevoStore::new("drevo+mem://", "graph").unwrap();
-    let entities = Entities::new(
+    Entities::new(
         &schema,
         vec![PartStore::Drevo(Arc::new(graph))],
         None,
         Arc::new(HybridLogicalClock::new()),
         Options::default(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+async fn entities() -> Entities {
+    let entities = unstarted();
     entities.install().await.unwrap();
     entities
 }
@@ -255,5 +260,48 @@ async fn list_gives_the_current_entities_of_a_type() {
     assert!(matches!(
         entities.list("dv.Nope", None, None).await,
         Err(EntityError::UnknownType(_))
+    ));
+}
+
+/// A caller without tokio (Devon's CLI): names keyed by themselves.
+#[test]
+fn a_caller_without_a_runtime_blocks() {
+    let entities = BlockingEntities::new(unstarted()).unwrap();
+    entities.install().unwrap();
+    let id = natural_id("dv.Name", "parse_dsn");
+    let doc = |op: &str, status: &str| {
+        let ops = json!([{"op": op, "type": "dv.Name", "dat_id": id.to_string(),
+                          "fields": {"name": "parse_dsn", "status": status}}]);
+        UnitDocument::decode(json!({"v": 1, "ops": ops}).to_string().as_bytes()).unwrap()
+    };
+    entities.run(&doc("add", "draft")).unwrap();
+    // the same name is the same entity: a second add is refused
+    assert!(matches!(
+        entities.run(&doc("add", "draft")),
+        Err(EntityError::Exists(_))
+    ));
+    entities.run(&doc("update", "reviewed")).unwrap();
+
+    let now = entities.get("dv.Name", id, None).unwrap().unwrap();
+    assert_eq!(status(&now), &RowValue::Str("reviewed".into()));
+    assert_eq!(entities.versions("dv.Name", id).unwrap().len(), 2);
+    let reviewed = entities
+        .list(
+            "dv.Name",
+            Some(("status", &RowValue::Str("reviewed".into()))),
+            None,
+        )
+        .unwrap();
+    assert_eq!(ids(&reviewed), [id]);
+}
+
+#[tokio::test]
+async fn a_blocking_call_inside_a_runtime_is_refused() {
+    let entities = BlockingEntities::new(unstarted()).unwrap();
+    assert!(matches!(entities.install(), Err(EntityError::InRuntime)));
+    let id = natural_id("dv.Name", "x");
+    assert!(matches!(
+        entities.get("dv.Name", id, None),
+        Err(EntityError::InRuntime)
     ));
 }

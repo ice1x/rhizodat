@@ -8,6 +8,7 @@ and the exact expected output or a named error.
 | File | What it pins down |
 |---|---|
 | `uuid7.json` | UUIDv7 (RFC 9562, 12-bit monotonic counter): bit layout, counter seeding and increments, clock going backwards, counter overflow borrowing the next millisecond, exhausting the 48-bit timestamp, invalid clocks. The random values a generator requests are part of the vector, with their bit widths. |
+| `natural_id.json` | A `dat_id` from a natural key: UUIDv5 in the rhizodat namespace over the type name, a NUL and the key; the namespace itself. Expected ids come from an independent UUIDv5 implementation. |
 | `hlc.json` | Hybrid logical clock: `now` and `update(remote)` sequences, the int64 encoding (`wall_ms << 16 \| logical`), `clock_skew` (state unchanged) and `logical_overflow`. |
 | `gid.json` | Branch gids `dat:<dat_txn>:<store>` and parsing of foreign gids. |
 | `journal.json` | The journal states and the full 5 × 5 table of legal compare-and-set edges; `PREPARED` needs a `dat_tx_time`; the text of the journal's `branches` column. |
