@@ -440,16 +440,16 @@ async fn two_writers_of_one_version_one_wins() {
     pg.drop().await;
 }
 
-#[tokio::test]
-async fn one_type_over_four_stores() {
-    let pg = pg!();
+/// One type whose parts span PostgreSQL, ClickHouse, drevo and Iceberg
+/// (`customer`, `placed`, `status`, `total`), installed; `None` when a store
+/// is not running.
+async fn four_stores(pg: &Pg) -> Option<(Entities, String)> {
     let (Some(ch), Some(bolt), Some(rest)) = (
         rhizodat_testenv::dsn("RHIZODAT_TEST_CLICKHOUSE_DSN"),
         rhizodat_testenv::dsn("RHIZODAT_TEST_DREVO_BOLT"),
         rhizodat_testenv::dsn("RHIZODAT_TEST_ICEBERG_REST_DSN"),
     ) else {
-        pg.drop().await;
-        return;
+        return None;
     };
     let s = suffix();
     let type_name = format!("t{s}.Order");
@@ -485,6 +485,16 @@ async fn one_type_over_four_stores() {
     )
     .unwrap();
     entities.install().await.unwrap();
+    Some((entities, type_name))
+}
+
+#[tokio::test]
+async fn one_type_over_four_stores() {
+    let pg = pg!();
+    let Some((entities, type_name)) = four_stores(&pg).await else {
+        pg.drop().await;
+        return;
+    };
 
     let order = id();
     let o = order.to_string();
@@ -537,5 +547,77 @@ async fn one_type_over_four_stores() {
     .await
     .unwrap();
     assert!(!get(&entities, &type_name, order).await.unwrap().deleted);
+
+    pg.drop().await;
+}
+
+#[tokio::test]
+async fn versions_and_lists_over_four_stores() {
+    let pg = pg!();
+    let Some((entities, type_name)) = four_stores(&pg).await else {
+        pg.drop().await;
+        return;
+    };
+    let order = id();
+    let o = order.to_string();
+    let first = run(
+        &entities,
+        &json!([{"op": "add", "type": type_name, "dat_id": o, "fields": {
+            "customer": "Ada", "status": "new", "total": 12.5}}]),
+    )
+    .await
+    .unwrap();
+    for ops in [
+        json!([{"op": "update", "type": type_name, "dat_id": o, "fields": {
+            "customer": "Ada", "status": "paid", "total": 12.5}}]),
+        json!([{"op": "delete", "type": type_name, "dat_id": o}]),
+        json!([{"op": "restore", "type": type_name, "dat_id": o}]),
+    ] {
+        run(&entities, &ops).await.unwrap();
+    }
+
+    // every version, each assembled from the four stores' parts of one meta-transaction
+    let versions = entities.versions(&type_name, order).await.unwrap();
+    assert_eq!(
+        versions
+            .iter()
+            .map(|v| (field(v, "status").clone(), v.deleted))
+            .collect::<Vec<_>>(),
+        [
+            (text("new"), false),
+            (text("paid"), false),
+            (text("paid"), true),
+            (text("paid"), false)
+        ]
+    );
+    assert_eq!(versions[0].dat_version, Some(first));
+    assert_eq!(
+        versions.last(),
+        Some(&get(&entities, &type_name, order).await.unwrap())
+    );
+
+    // the current entities, filtered on a field of another store's part
+    let other = id();
+    run(
+        &entities,
+        &json!([{"op": "add", "type": type_name, "dat_id": other.to_string(), "fields": {
+            "customer": "Bo", "status": "new", "total": 3.0}}]),
+    )
+    .await
+    .unwrap();
+    let all = entities.list(&type_name, None, None).await.unwrap();
+    let mut ids = vec![order, other];
+    ids.sort();
+    assert_eq!(all.iter().map(|e| e.dat_id).collect::<Vec<_>>(), ids);
+    let paid = entities
+        .list(&type_name, Some(("status", &text("paid"))), None)
+        .await
+        .unwrap();
+    assert_eq!(paid.iter().map(|e| e.dat_id).collect::<Vec<_>>(), [order]);
+    let bo = entities
+        .list(&type_name, Some(("total", &RowValue::Float(3.0))), None)
+        .await
+        .unwrap();
+    assert_eq!(bo.iter().map(|e| e.dat_id).collect::<Vec<_>>(), [other]);
     pg.drop().await;
 }

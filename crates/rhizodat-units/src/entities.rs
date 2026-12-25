@@ -685,6 +685,112 @@ impl Entities {
         Ok(None)
     }
 
+    /// Every committed version of an entity, oldest first, soft deletes
+    /// included: one per meta-transaction that wrote all of its parts. Empty
+    /// when it has none (or was erased).
+    ///
+    /// # Errors
+    ///
+    /// [`EntityError::UnknownType`]; [`EntityError::Store`].
+    pub async fn versions(
+        &self,
+        type_name: &str,
+        dat_id: Uuid,
+    ) -> Result<Vec<Entity>, EntityError> {
+        let t = self.type_of(type_name)?;
+        let mut lakes = Lakes::default();
+        let mut by_txn: BTreeMap<Uuid, Vec<Option<Version>>> = BTreeMap::new();
+        for (i, part) in t.parts.iter().enumerate() {
+            for v in history(&mut lakes, part, dat_id).await? {
+                let Some(dat_txn) = v.dat_txn else { continue };
+                let slots = by_txn
+                    .entry(dat_txn)
+                    .or_insert_with(|| t.parts.iter().map(|_| None).collect());
+                if let Some(slot) = slots.get_mut(i) {
+                    *slot = Some(v);
+                }
+            }
+        }
+        // a meta-transaction some store has not finished yet is not a version
+        let mut complete: Vec<Vec<Version>> = by_txn
+            .into_values()
+            .filter_map(|slots| slots.into_iter().collect())
+            .collect();
+        complete.sort_by_key(|snap| snap.first().and_then(|v| v.dat_tx_time));
+        Ok(complete
+            .iter()
+            .map(|snap| assemble(t, dat_id, snap))
+            .collect())
+    }
+
+    /// The entities of a type whose latest version known at `known_at` (any,
+    /// if `None`) is not a soft delete, ordered by `dat_id`; with `filter`,
+    /// only those whose field equals the value.
+    ///
+    /// Scans every version of the part that holds the filter's field (the
+    /// first part without one), then reads each match as [`get`](Self::get)
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// [`EntityError::UnknownType`]; [`EntityError::Invalid`] for a filter on
+    /// a field the type does not have; [`EntityError::Store`].
+    pub async fn list(
+        &self,
+        type_name: &str,
+        filter: Option<(&str, &RowValue)>,
+        known_at: Option<i64>,
+    ) -> Result<Vec<Entity>, EntityError> {
+        let t = self.type_of(type_name)?;
+        let (part, wanted) = match filter {
+            Some((field, value)) => {
+                let part = t
+                    .owner
+                    .get(field)
+                    .and_then(|&i| t.parts.get(i))
+                    .ok_or_else(|| {
+                        EntityError::Invalid(format!("{} has no field {field:?}", t.name))
+                    })?;
+                let column = part.fields.iter().position(|f| f == field);
+                (Some(part), column.map(|c| (field, c, value)))
+            }
+            None => (t.parts.first(), None),
+        };
+        let Some(part) = part else {
+            return Ok(Vec::new());
+        };
+        let mut lakes = Lakes::default();
+        let mut latest: BTreeMap<Uuid, Version> = BTreeMap::new();
+        for (dat_id, v) in scan(&mut lakes, part, known_at).await? {
+            let newer = latest
+                .get(&dat_id)
+                .is_none_or(|seen| seen.dat_tx_time <= v.dat_tx_time);
+            if newer {
+                latest.insert(dat_id, v);
+            }
+        }
+        let mut found = Vec::new();
+        for (dat_id, v) in latest {
+            let matches = |values: &[RowValue]| {
+                wanted.is_none_or(|(_, c, value)| values.get(c) == Some(value))
+            };
+            if v.deleted || !matches(&v.values) {
+                continue;
+            }
+            // the other parts, of the same meta-transaction
+            let Some(entity) = self.get(type_name, dat_id, known_at).await? else {
+                continue;
+            };
+            let still = wanted.is_none_or(|(field, _, value)| {
+                entity.fields.iter().any(|(n, v)| n == field && v == value)
+            });
+            if !entity.deleted && still {
+                found.push(entity);
+            }
+        }
+        Ok(found)
+    }
+
     /// Run `doc` as one meta-transaction, again while it aborts retryably.
     ///
     /// # Errors
@@ -809,6 +915,101 @@ async fn read(
             .await
             .map_err(EntityError::Store)?
             .map(|v| committed!(v)),
+    })
+}
+
+/// Every committed version of a part, oldest first.
+#[cfg_attr(not(feature = "iceberg"), allow(unused_variables))]
+async fn history(
+    lakes: &mut Lakes,
+    part: &Part,
+    dat_id: Uuid,
+) -> Result<Vec<Version>, EntityError> {
+    Ok(match &part.bound {
+        #[cfg(feature = "postgres")]
+        Bound::Postgres(s, spec) => s
+            .part_history(spec, dat_id)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|v| committed!(v))
+            .collect(),
+        #[cfg(feature = "clickhouse")]
+        Bound::ClickHouse(s, spec) => s
+            .part_history(spec, dat_id)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|v| committed!(v))
+            .collect(),
+        #[cfg(feature = "drevo")]
+        Bound::Drevo(s, spec) => s
+            .part_history(spec, dat_id)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|v| committed!(v))
+            .collect(),
+        #[cfg(feature = "iceberg")]
+        Bound::Iceberg(lake, spec) => lakes
+            .of(lake)
+            .connect()
+            .await
+            .map_err(EntityError::Store)?
+            .part_history(spec, dat_id)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|v| committed!(v))
+            .collect(),
+    })
+}
+
+/// Every committed version of every entity's part known at `known_at` (all,
+/// if `None`).
+#[cfg_attr(not(feature = "iceberg"), allow(unused_variables))]
+async fn scan(
+    lakes: &mut Lakes,
+    part: &Part,
+    known_at: Option<i64>,
+) -> Result<Vec<(Uuid, Version)>, EntityError> {
+    Ok(match &part.bound {
+        #[cfg(feature = "postgres")]
+        Bound::Postgres(s, spec) => s
+            .part_versions(spec, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|(id, v)| (id, committed!(v)))
+            .collect(),
+        #[cfg(feature = "clickhouse")]
+        Bound::ClickHouse(s, spec) => s
+            .part_versions(spec, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|(id, v)| (id, committed!(v)))
+            .collect(),
+        #[cfg(feature = "drevo")]
+        Bound::Drevo(s, spec) => s
+            .part_versions(spec, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|(id, v)| (id, committed!(v)))
+            .collect(),
+        #[cfg(feature = "iceberg")]
+        Bound::Iceberg(lake, spec) => lakes
+            .of(lake)
+            .connect()
+            .await
+            .map_err(EntityError::Store)?
+            .part_versions(spec, known_at)
+            .await
+            .map_err(EntityError::Store)?
+            .into_iter()
+            .map(|(id, v)| (id, committed!(v)))
+            .collect(),
     })
 }
 
