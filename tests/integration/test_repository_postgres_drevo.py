@@ -9,6 +9,7 @@ Both stores commit with two-phase commit under a PostgreSQL journal.
 # @entity adds dat_id and the service times at runtime; mypy cannot see them.
 # mypy: disable-error-code="attr-defined"
 
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,8 +29,11 @@ from rhizodat.core.repository import NotRestorable
 
 DAY_MS = 86_400_000
 
+# Unique: recovery sweeps every gid of this name, and the Bolt server is shared.
+GRAPH = f"graph_{uuid.uuid4().hex[:8]}"
 
-@entity(stores={"graph": ["name", "title", "mentor"]}, name="story.Character", soft_delete=True)
+
+@entity(stores={GRAPH: ["name", "title", "mentor"]}, name="story.Character", soft_delete=True)
 class Character:
     name: str
     title: str | None  # "Lady", "Captain": drevo keeps it as dat_title
@@ -37,7 +41,7 @@ class Character:
 
 
 @entity(
-    stores={"text": ["heading", "body", "position"], "graph": ["pov", "appears"]},
+    stores={"text": ["heading", "body", "position"], GRAPH: ["pov", "appears"]},
     name="story.Chapter",
 )
 class Chapter:
@@ -48,7 +52,7 @@ class Chapter:
     appears: list[Ref["Character"]]
 
 
-LABELS = (Part.of(Character, "graph").table, Part.of(Chapter, "graph").table)
+LABELS = (Part.of(Character, GRAPH).table, Part.of(Chapter, GRAPH).table)
 
 
 class Wall:
@@ -86,14 +90,20 @@ class Book:
         return sorted({r["d"] for r in rows})
 
 
+@pytest.fixture(scope="module")
+def pg_dsn(pg_database: str) -> str:
+    """A database of its own: recovery here sweeps every gid of its store names."""
+    return pg_database
+
+
 @pytest.fixture(params=["file", "bolt"])
 def book(
     request: pytest.FixtureRequest, tmp_path: Path, pg_dsn: str, pg_schema: str
 ) -> Iterator[Book]:
     wall = Wall()
-    graph = DrevoStore(drevo_parts_dsn(request, tmp_path), name="graph")
+    graph = DrevoStore(drevo_parts_dsn(request, tmp_path), name=GRAPH)
     dat = Rhizodat(
-        stores={"text": PostgresStore(pg_dsn, name="text", schema=pg_schema), "graph": graph},
+        stores={"text": PostgresStore(pg_dsn, name="text", schema=pg_schema), GRAPH: graph},
         journal=PostgresJournal(pg_dsn, schema=pg_schema, wall_ms=wall),
         clock=HybridLogicalClock(wall_ms=wall),
     )

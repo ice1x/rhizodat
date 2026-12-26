@@ -82,6 +82,12 @@ class Ledger:
             other_lake.close()
 
 
+@pytest.fixture(scope="module")
+def pg_dsn(pg_database: str) -> str:
+    """A database of its own: recovery here sweeps every gid of its store names."""
+    return pg_database
+
+
 @pytest.fixture
 def ledger(pg_dsn: str, pg_schema: str, tmp_path: Path) -> Iterator[Ledger]:
     pg = PostgresStore(pg_dsn, name="pg", schema=pg_schema)

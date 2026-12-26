@@ -48,8 +48,9 @@ def count(store: PostgresStore, sql: str = "SELECT count(*) AS n FROM orders") -
     return int(row["n"])
 
 
-def gids(store: PostgresStore) -> list[str]:
-    return store.participant().prepared_gids()
+def gids(store: PostgresStore, txn: uuid.UUID) -> list[str]:
+    """The gid of ``txn`` while it is prepared: other processes prepare theirs on this server."""
+    return [g for g in store.participant().prepared_gids() if g == gid_for(txn, store.name)]
 
 
 # --- native access -------------------------------------------------------------
@@ -222,14 +223,14 @@ def test_prepare_then_finish_commits(store: PostgresStore) -> None:
     branch.execute("INSERT INTO orders VALUES (%(id)s, 'new', 10)", {"id": uuid.uuid4()})
     branch.stage(txn, 1)
     branch.prepare(gid)
-    assert gids(store) == [gid]
+    assert gids(store, txn) == [gid]
     assert count(store) == 0  # invisible until COMMIT PREPARED
 
     record = BranchRecord("pg", gid, True)
     participant = store.participant()
     participant.finish(record, txn, 1)
     assert count(store) == 1
-    assert gids(store) == []
+    assert gids(store, txn) == []
     participant.finish(record, txn, 1)  # idempotent: unknown gid after commit is fine
     assert participant.is_applied(record, txn)
 
@@ -241,7 +242,7 @@ def test_prepared_branch_rollback_releases_it(store: PostgresStore) -> None:
     branch.stage(txn, 1)
     branch.prepare(gid_for(txn, "pg"))
     branch.rollback()
-    assert gids(store) == []
+    assert gids(store, txn) == []
     assert count(store) == 0
 
 
@@ -254,7 +255,7 @@ def test_participant_abort_is_idempotent(store: PostgresStore) -> None:
     record = BranchRecord("pg", gid, True)
     store.participant().abort(record)
     store.participant().abort(record)
-    assert gids(store) == []
+    assert gids(store, txn) == []
 
 
 def test_finish_of_a_gid_that_was_rolled_back_is_an_error(store: PostgresStore) -> None:
@@ -285,7 +286,7 @@ def test_prepared_gids_lists_only_this_database(store: PostgresStore, pg_dsn: st
         branch = store.branch(txn)
         branch.stage(txn, 1)
         branch.prepare(gid_for(txn, "pg"))
-        listed = gids(store)
+        listed = store.participant().prepared_gids()
         assert gid_for(txn, "pg") in listed
         assert foreign_gid not in listed
         branch.rollback()
@@ -309,7 +310,7 @@ def test_deferred_constraints_fail_at_stage_not_at_prepare(store: PostgresStore)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         branch.stage(txn, 1)
     branch.rollback()
-    assert gids(store) == []
+    assert gids(store, txn) == []
 
 
 # --- retryable errors ---------------------------------------------------------------

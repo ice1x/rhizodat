@@ -32,6 +32,7 @@ Drivers are imported on first use; neither is a core dependency.
 import contextlib
 import itertools
 import json
+import math
 import re
 import threading
 import time
@@ -75,8 +76,7 @@ __all__ = [
 
 _MARKER = "CREATE (:DatApplied {dat_txn: $dat_txn, dat_tx_time: $dat_tx_time})"
 _IS_APPLIED = "MATCH (m:DatApplied {dat_txn: $dat_txn}) RETURN count(m) AS n"
-# Bolt has no distinct code for an unknown gid; the server's message is the only signal.
-_BOLT_UNKNOWN_GID = "no transaction is prepared as"
+_BOLT_UNKNOWN_GID = "Neo.ClientError.Transaction.UnknownPreparedTransaction"
 
 Params = Mapping[str, Any] | None
 
@@ -159,9 +159,10 @@ class _Embedded:
         return Result(iter(r.rows), columns=tuple(r.columns), raw=r)
 
     def begin(self, timeout_s: float | None = None, *, read: bool = False) -> _Tx:
-        # Embedded drevo has no transaction timeout and no access mode (ice1x/drevo#853).
-        del timeout_s, read
-        return _EmbeddedTx(self._db.begin())
+        # Rounded up: drevo-py reads 0 ms as no timeout.
+        timeout_ms = None if timeout_s is None else math.ceil(timeout_s * 1000)
+        access = "read" if read else "write"
+        return _EmbeddedTx(self._db.begin(access=access, timeout_ms=timeout_ms))
 
     def commit_prepared(self, gid: str) -> None:
         try:
@@ -244,7 +245,7 @@ class _Bolt:
         try:
             self.execute(f"CALL drevo.tx.{procedure}($gid)", {"gid": gid})
         except self._neo4j.exceptions.ClientError as exc:
-            if _BOLT_UNKNOWN_GID in (exc.message or ""):
+            if exc.code == _BOLT_UNKNOWN_GID:
                 raise _UnknownGid(gid) from exc
             raise
 
@@ -598,11 +599,11 @@ class DrevoStore:
         timeout_s: float | None = None,
     ) -> Result:
         """A native read that never keeps a write: it runs in a READ transaction
-        that is always rolled back (a drevo server refuses writes in it from
-        0.0.90; embedded drevo has no access mode). With ``limit``, no more
-        rows than that are taken from the result. ``timeout_s`` becomes the Bolt
-        transaction timeout, which drevo enforces from 0.0.86; an older server and
-        embedded drevo cannot stop a running query."""
+        that is always rolled back, where drevo refuses writes and procedures
+        with outside effects, embedded and remote (a server from 0.0.90). With
+        ``limit``, no more rows than that are taken from the result. ``timeout_s``
+        is the transaction timeout, which stops a running query (a server from
+        0.0.86)."""
         tx = self._backend.begin(timeout_s, read=True)
         try:
             result = tx.execute(query, params)

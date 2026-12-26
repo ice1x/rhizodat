@@ -127,7 +127,7 @@ Steps:
    | Store | Crate | Verdict | Caveats for the port |
    |---|---|---|---|
    | PostgreSQL | `tokio-postgres` 0.7.18 | ready | gids are SQL literals in `PREPARE TRANSACTION` (quoted by hand); `SqlState` gives `42704` / `40001`; connection loss is `is_closed()` without a code |
-   | drevo (Bolt) | `neo4rs` 0.9.0-rc.10 | ready with caveats | release candidate; Bolt 4.4; the prepared fence is a `Transient` error; an unknown gid is still recognised by its message only ([ice1x/drevo#590](https://github.com/ice1x/drevo/issues/590)); no default timeout on pool checkout, and result streams hold pooled connections until dropped |
+   | drevo (Bolt) | `neo4rs` 0.9.0-rc.10 | ready with caveats | release candidate; Bolt 4.4; the prepared fence is a `Transient` error; an unknown gid has its own error code ([ice1x/drevo#590](https://github.com/ice1x/drevo/issues/590)); no default timeout on pool checkout, and result streams hold pooled connections until dropped |
    | ClickHouse | `clickhouse` 0.15.2 | ready with caveats | server error codes are parsed from the `Code: N.` message; journal batches need the formatted insert (`JSONEachRow`), not typed rows |
    | Iceberg | `iceberg` 0.10.1 + REST catalog + `iceberg-storage-opendal` | ready with caveats | 0.x API; snapshot summary properties, staged Parquet writes, fast append, snapshot listing, `FileIO::delete` and uuid columns work; building a `DataFile` from a path is crate-private, so the Rust journal payload carries the `DataFile` JSON (`serialize_data_file_to_json`, column statistics kept); the commit already rejects files referenced by the table; tables written by Rust read back in pyiceberg |
 
