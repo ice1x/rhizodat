@@ -47,9 +47,9 @@ version every part already has.
 
 ## drevo
 
-- `read_only(..., timeout_s=)` (rhizodat-MCP's query timeout) is sent as the
-  Bolt transaction timeout, which drevo enforces from 0.0.86. **On an older
-  server and on embedded drevo a running query cannot be stopped**: a heavy
+- `read_only(..., timeout_s=)` (rhizodat-MCP's query timeout) is the
+  transaction timeout, over Bolt (a server from 0.0.86) and embedded. **On an
+  older server a running query cannot be stopped**: a heavy
   read (a large cross product) runs to its end and holds its memory there. The
   test suite pins drevo 0.0.115 (which requires credentials in the DSN).
 - A prepared branch fences the writes that overlap its own until it is

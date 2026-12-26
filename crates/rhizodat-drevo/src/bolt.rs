@@ -1,12 +1,11 @@
 //! drevo over Bolt (neo4rs): the `drevo.tx.*` procedures for two-phase commit.
 //!
-//! Bolt has no distinct code for an unknown gid
-//! ([ice1x/drevo#590](https://github.com/ice1x/drevo/issues/590)); the server's
-//! message is the only signal. drevo accepts the `drevo.tx.*` resolution
-//! procedures only outside an explicit transaction
-//! ([ice1x/drevo#608](https://github.com/ice1x/drevo/issues/608)). Result
-//! streams hold a pooled connection until dropped, so every query collects its
-//! rows first.
+//! An unknown gid is told by its error code
+//! ([ice1x/drevo#590](https://github.com/ice1x/drevo/issues/590)). drevo
+//! accepts the `drevo.tx.*` resolution procedures only outside an explicit
+//! transaction ([ice1x/drevo#608](https://github.com/ice1x/drevo/issues/608)).
+//! Result streams hold a pooled connection until dropped, so every query
+//! collects its rows first.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -21,7 +20,7 @@ use rhizodat_core::store::BoxError;
 
 use crate::{Backend, ConfigError, Params, Resolved, Row, Tx, Value};
 
-const UNKNOWN_GID: &str = "no transaction is prepared as";
+const UNKNOWN_GID: &str = "Neo.ClientError.Transaction.UnknownPreparedTransaction";
 
 /// The prepared fence, lost connections and other transient server errors;
 /// never Cypher or constraint errors.
@@ -45,7 +44,7 @@ pub(crate) fn is_retryable(error: &(dyn Error + 'static)) -> bool {
 }
 
 fn is_unknown_gid(error: &neo4rs::Error) -> bool {
-    matches!(error, neo4rs::Error::Neo4j(e) if e.message().contains(UNKNOWN_GID))
+    matches!(error, neo4rs::Error::Neo4j(e) if e.code() == UNKNOWN_GID)
 }
 
 fn bolt(value: Value) -> BoltType {

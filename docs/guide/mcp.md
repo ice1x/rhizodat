@@ -26,16 +26,16 @@ cannot change data:
   is fixed before the statement runs, always rolled back. Without both, the
   tests showed `SET TRANSACTION READ WRITE` or `COMMIT; INSERT …` getting
   through.
-- drevo: a transaction that is always rolled back, in a Bolt session that
-  asks for READ access. From 0.0.90 the drevo server honours the access mode
-  ([ice1x/drevo#825](https://github.com/ice1x/drevo/issues/825)): it refuses
+- drevo: a READ transaction that is always rolled back, over Bolt and
+  embedded. drevo honours the access mode (a server from 0.0.90,
+  [ice1x/drevo#825](https://github.com/ice1x/drevo/issues/825); embedded,
+  [ice1x/drevo#853](https://github.com/ice1x/drevo/issues/853)): it refuses
   a writing clause and any procedure not on its read list
   (`Neo.ClientError.Statement.AccessMode`) before the query runs, so a "read"
   can neither write nor call `drevo.extract.*`, `drevo.events.post` or the
   `drevo.tx.*` procedures that would resolve another meta-transaction's
-  prepared branch (all checked in the tests). **An older server, and embedded
-  drevo, ignore the access mode** (embedded:
-  [ice1x/drevo#853](https://github.com/ice1x/drevo/issues/853)): there the rollback is what undoes writes,
+  prepared branch (all checked in the tests). **An older server ignores the
+  access mode**: there the rollback is what undoes writes,
   and it cannot undo a procedure's effects outside the graph (with a chat
   upstream configured, `DREVO_EXTRACT_UPSTREAM`, a "read" can call
   `drevo.extract.*` and spend on the model); `drevo.events.post` posts
@@ -50,9 +50,9 @@ cannot change data:
 A query is also bounded in rows and in time: the store stops reading past
 `limit` rows, and PostgreSQL (`statement_timeout`) and ClickHouse
 (`max_execution_time`) stop one that runs past `RHIZODAT_MCP_QUERY_TIMEOUT_S`
-(default 30 seconds). drevo gets it as the Bolt transaction timeout, which a
-drevo server enforces from 0.0.86: **an older server, and embedded drevo,
-cannot stop a running query**, so a heavy Cypher read (a large cross product)
+(default 30 seconds). drevo gets it as the transaction timeout, over Bolt (a
+server from 0.0.86) and embedded: **an older server cannot stop a running
+query**, so a heavy Cypher read (a large cross product)
 runs to its end and holds its memory there — on drevo 0.0.43 one such query
 got the server killed in the tests, while 0.0.86 stopped it after the
 timeout. An Iceberg scan has no server to stop it; its row limit bounds it.

@@ -51,6 +51,12 @@ class Erp:
         return self.dat.recovery(wall_ms=self.wall).run_once()
 
 
+@pytest.fixture(scope="module")
+def pg_dsn(pg_database: str) -> str:
+    """A database of its own: recovery here sweeps every gid of its store names."""
+    return pg_database
+
+
 @pytest.fixture
 def erp(pg_dsn: str, pg_schema: str, clickhouse_dsn: str) -> Iterator[Erp]:
     pg = PostgresStore(pg_dsn, name="pg", schema=pg_schema)

@@ -51,6 +51,12 @@ class Tracker:
         return self.dat.recovery(wall_ms=self.wall).run_once()
 
 
+@pytest.fixture(scope="module")
+def pg_dsn(pg_database: str) -> str:
+    """A database of its own: recovery here sweeps every gid of its store names."""
+    return pg_database
+
+
 @pytest.fixture
 def tracker(pg_dsn: str, pg_schema: str, tmp_path: Path) -> Iterator[Tracker]:
     if not drevo_embedded_available():

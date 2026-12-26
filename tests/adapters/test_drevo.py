@@ -74,20 +74,14 @@ def test_execute_returns_rows(store: DrevoStore) -> None:
     assert result.all() == [{"heading": "hello"}]
 
 
-def test_read_only_reads_and_never_keeps_a_write(
-    store: DrevoStore, request: pytest.FixtureRequest
-) -> None:
+def test_read_only_reads_and_refuses_a_write(store: DrevoStore) -> None:
     lbl = label()
     store.execute(f"CREATE (:{lbl} {{heading: 'kept'}})")
     rows = store.read_only(f"MATCH (n:{lbl}) RETURN n.heading AS heading").all()
     assert rows == [{"heading": "kept"}]
     write = f"CREATE (:{lbl} {{heading: 'dropped'}})"
-    if request.node.callspec.params["store"] == "bolt":
-        # The server refuses a write in a READ session (drevo 0.0.90, ice1x/drevo#825).
-        with pytest.raises(Exception, match="READ session or transaction may not write"):
-            store.read_only(write)
-    else:
-        # Embedded drevo has no access mode: the write is rolled back with the read.
+    # Refused before it runs, by a server (ice1x/drevo#825) and embedded (ice1x/drevo#853).
+    with pytest.raises(Exception, match="READ session or transaction may not write"):
         store.read_only(write)
     assert count(store, lbl) == 1
 
@@ -287,30 +281,76 @@ def test_a_bolt_transaction_gets_the_timeout() -> None:
     assert session.kwargs == [{"timeout": 2.5}, {}]
 
 
-def test_drevo_stops_a_read_only_query_past_its_timeout(drevo_bolt_dsn: str) -> None:
+def test_drevo_stops_a_read_only_query_past_its_timeout(store: DrevoStore) -> None:
     """A query that would run for a long time ends at ``timeout_s`` with an error,
-    and the server keeps serving (drevo 0.0.86 enforces the transaction timeout)."""
-    store = DrevoStore(drevo_bolt_dsn, name="graph")
+    and the graph keeps serving, embedded and remote."""
     heavy = (
         "UNWIND range(1, 2000) AS a UNWIND range(1, 2000) AS b UNWIND range(1, 50) AS c"
         " RETURN count(*) AS n"
     )
-    try:
-        started = time.monotonic()
-        with pytest.raises(Exception, match="TransactionTimedOut"):
-            store.read_only(heavy, timeout_s=1.0).all()
-        assert time.monotonic() - started < 15
-        assert store.read_only("RETURN 1 AS one").one()["one"] == 1
-    finally:
-        store.close()
+    started = time.monotonic()
+    with pytest.raises(Exception, match=r"TransactionTimedOut|exceeded the 1000 ms"):
+        store.read_only(heavy, timeout_s=1.0).all()
+    assert time.monotonic() - started < 15
+    assert store.read_only("RETURN 1 AS one").one()["one"] == 1
 
 
-def test_a_read_only_query_cannot_resolve_a_prepared_branch(drevo_bolt_dsn: str) -> None:
+@pytest.mark.parametrize(
+    ("timeout_s", "timeout_ms"), [(None, None), (2.5, 2500), (0.0001, 1), (0.0, 0)]
+)
+def test_an_embedded_transaction_gets_the_access_mode_and_timeout(
+    timeout_s: float | None, timeout_ms: int | None
+) -> None:
+    """A timeout below a millisecond is rounded up: drevo-py reads 0 as no timeout."""
+    from rhizodat.adapters.drevo import _Embedded
+
+    class Db:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        def begin(self, **kwargs: object) -> object:
+            self.calls.append(kwargs)
+            return object()
+
+    embedded = _Embedded.__new__(_Embedded)
+    embedded._db = Db()
+    embedded.begin(timeout_s, read=True)
+    embedded.begin()
+    assert embedded._db.calls == [
+        {"access": "read", "timeout_ms": timeout_ms},
+        {"access": "write", "timeout_ms": None},
+    ]
+
+
+def test_an_unknown_gid_over_bolt_is_told_by_its_code() -> None:
+    """The server's code decides (ice1x/drevo#590), whatever the message says."""
+    neo4j = pytest.importorskip("neo4j")
+    from rhizodat.adapters.drevo import _Bolt, _UnknownGid
+
+    def failing(code: str, message: str) -> _Bolt:
+        error = neo4j.exceptions.Neo4jError._hydrate_neo4j(code=code, message=message)
+
+        def execute(query: str, params: object) -> object:
+            raise error
+
+        bolt = _Bolt.__new__(_Bolt)
+        bolt._neo4j = neo4j
+        bolt.execute = execute  # type: ignore[method-assign, assignment]
+        return bolt
+
+    unknown = "Neo.ClientError.Transaction.UnknownPreparedTransaction"
+    with pytest.raises(_UnknownGid):
+        failing(unknown, "reworded").commit_prepared("dat:x")
+    other = "Neo.ClientError.Statement.SemanticError"
+    with pytest.raises(neo4j.exceptions.ClientError):
+        failing(other, "no transaction is prepared as").rollback_prepared("dat:x")
+
+
+def test_a_read_only_query_cannot_resolve_a_prepared_branch(store: DrevoStore) -> None:
     """rhizodat-MCP's query runs in a READ transaction, where drevo refuses the
     procedures that change the server's state: an agent cannot roll back another
     meta-transaction's prepared branch (drevo 0.0.90 refuses them for the access
     mode; 0.0.86 already did inside any explicit transaction)."""
-    store = DrevoStore(drevo_bolt_dsn, name="graph")
     txn = new_id()
     gid = gid_for(txn, "graph")
     branch = store.branch(txn)
@@ -323,7 +363,6 @@ def test_a_read_only_query_cannot_resolve_a_prepared_branch(drevo_bolt_dsn: str)
         assert gid in store.participant().prepared_gids()
     finally:
         branch.rollback()
-        store.close()
 
 
 @pytest.mark.parametrize(
@@ -335,17 +374,13 @@ def test_a_read_only_query_cannot_resolve_a_prepared_branch(drevo_bolt_dsn: str)
     ],
 )
 def test_a_read_only_query_cannot_call_a_procedure_with_outside_effects(
-    drevo_bolt_dsn: str, call: str
+    store: DrevoStore, call: str
 ) -> None:
-    """A READ session is refused any procedure off drevo's read list before it
+    """A READ transaction is refused any procedure off drevo's read list before it
     runs (drevo 0.0.90): an agent's "read" cannot post events, call the chat
     model or install a trigger."""
-    store = DrevoStore(drevo_bolt_dsn, name="graph")
-    try:
-        with pytest.raises(Exception, match="READ session or transaction may not call"):
-            store.read_only(f"CALL {call}").all()
-    finally:
-        store.close()
+    with pytest.raises(Exception, match="READ session or transaction may not call"):
+        store.read_only(f"CALL {call}").all()
 
 
 def test_a_read_only_bolt_session_asks_for_read_access() -> None:

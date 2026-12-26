@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- drevo: reads on embedded drevo run in a READ transaction with the timeout,
+  as over Bolt: a write or a procedure with outside effects is refused before
+  it runs and a query past `timeout_s` stops (ice1x/drevo#853). An unknown
+  prepared gid over Bolt is told by its error code, no longer by the message
+  (ice1x/drevo#590); a server without that code is no longer supported.
 - drevo 0.0.115: the Rust engine and drevo-py (from `v0.0.109`) and the test
   server image (from 0.0.90). The compose healthcheck asks `/ready`: since
   0.0.111 `/health` answers while the server is still starting.

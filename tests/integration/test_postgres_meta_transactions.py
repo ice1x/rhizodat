@@ -86,6 +86,12 @@ class Erp:
         return self.orders.participant().prepared_gids()  # same server: one list for both stores
 
 
+@pytest.fixture(scope="module")
+def pg_dsn(pg_database: str) -> str:
+    """A database of its own: recovery here sweeps every gid of its store names."""
+    return pg_database
+
+
 @pytest.fixture
 def erp(pg_dsn: str, pg_schema: str) -> Iterator[Erp]:
     with psycopg.connect(pg_dsn, autocommit=True) as conn:

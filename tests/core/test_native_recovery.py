@@ -159,6 +159,12 @@ def test_the_facade_needs_a_journal_for_recovery() -> None:
 # --- a real coordinator crash over PostgreSQL --------------------------------------------
 
 
+@pytest.fixture(scope="module")
+def pg_dsn(pg_database: str) -> str:
+    """A database of its own: recovery here sweeps every gid of its store names."""
+    return pg_database
+
+
 @pytest.fixture
 def make_schema(pg_dsn: str) -> Iterator[Callable[[], str]]:
     """A factory for fresh PostgreSQL schemas; prepared gids and schemas dropped after."""

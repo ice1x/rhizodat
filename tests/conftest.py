@@ -8,6 +8,7 @@ import os
 import uuid
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -46,6 +47,32 @@ def pg_schema(pg_dsn: str) -> Iterator[str]:
         # cleanup, and never touch another test process's branches on the shared server.
         release_schemas(conn, [name])
         conn.execute(f'DROP SCHEMA "{name}" CASCADE')
+
+
+@pytest.fixture(scope="module")
+def pg_database() -> Iterator[str]:
+    """The DSN of a database of this test module's own, dropped afterwards.
+
+    For modules that run ``Recovery``: its orphan sweep rolls back every prepared
+    gid of its store names that its journal does not know, so on a shared database
+    it would abort what another test process has just prepared. PostgreSQL lists
+    prepared transactions per database. Use it by overriding ``pg_dsn``.
+    """
+    import psycopg
+
+    server = _store_dsn(PG_ENV)
+    name = f"dat_db_{uuid.uuid4().hex[:12]}"
+    dsn = urlsplit(server)._replace(path=f"/{name}").geturl()
+    with psycopg.connect(server, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}"')
+    yield dsn
+    with psycopg.connect(dsn, autocommit=True) as conn:  # a prepared branch blocks the drop
+        for (gid,) in conn.execute(
+            "SELECT gid FROM pg_prepared_xacts WHERE database = current_database()"
+        ).fetchall():
+            conn.execute(f"ROLLBACK PREPARED '{gid}'")
+    with psycopg.connect(server, autocommit=True) as admin:
+        admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
 
 
 def drevo_embedded_available() -> bool:
