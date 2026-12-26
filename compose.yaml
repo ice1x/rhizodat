@@ -21,14 +21,15 @@ services:
   drevo:
     # 0.0.90: the drevo.tx.* two-phase commit procedures and Bolt transaction
     # timeouts (from 0.0.86), and a prepare that conflicts per record (0.0.90);
-    # it requires credentials (DREVO_AUTH sets the first user).
-    image: ice1x/drevo:0.0.90
+    # it requires credentials (DREVO_AUTH sets the first user). Since 0.0.111
+    # /health answers while the server still starts; /ready means it is ready.
+    image: ice1x/drevo:0.0.115
     environment:
       DREVO_AUTH: rhizodat/rhizodat
     ports: ["127.0.0.1:57687:7687"]
     tmpfs: ["/data:uid=999,gid=999"]
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/ready"]
       interval: 1s
       timeout: 3s
       retries: 30

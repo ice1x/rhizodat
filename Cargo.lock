@@ -1600,7 +1600,7 @@ dependencies = [
 [[package]]
 name = "drevo"
 version = "0.0.0"
-source = "git+https://github.com/ice1x/drevo?tag=v0.0.109#7ac47f19b53d0b5f05fa70918f06eac751ed48f4"
+source = "git+https://github.com/ice1x/drevo?tag=v0.0.115#d78ccd03cdb822a4c869c02a1ad8e6e0fcecd3e3"
 dependencies = [
  "bincode",
  "drevo-auth",
@@ -1617,15 +1617,15 @@ dependencies = [
 [[package]]
 name = "drevo-auth"
 version = "0.1.0"
-source = "git+https://github.com/ice1x/drevo?tag=v0.0.109#7ac47f19b53d0b5f05fa70918f06eac751ed48f4"
+source = "git+https://github.com/ice1x/drevo?tag=v0.0.115#d78ccd03cdb822a4c869c02a1ad8e6e0fcecd3e3"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "drevo-core"
-version = "0.3.1"
-source = "git+https://github.com/ice1x/drevo?tag=v0.0.109#7ac47f19b53d0b5f05fa70918f06eac751ed48f4"
+version = "0.3.5"
+source = "git+https://github.com/ice1x/drevo?tag=v0.0.115#d78ccd03cdb822a4c869c02a1ad8e6e0fcecd3e3"
 dependencies = [
  "bincode",
  "js-sys",

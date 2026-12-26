@@ -20,7 +20,7 @@ embedded = ["dep:drevo", "tokio/rt"]
 [dependencies]
 async-trait = "0.1"
 rhizodat-core = { path = "../rhizodat-core", features = ["tokio"] }
-drevo = { git = "https://github.com/ice1x/drevo", tag = "v0.0.109", default-features = false, optional = true }
+drevo = { git = "https://github.com/ice1x/drevo", tag = "v0.0.115", default-features = false, optional = true }
 # A release candidate (the 0.9 line is the one with Bolt 5 and typed errors); pinned exactly.
 neo4rs = { version = "=0.9.0-rc.10", optional = true }
 serde = { version = "1", features = ["derive"] }
