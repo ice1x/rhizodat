@@ -985,7 +985,7 @@ wheels = [
 [[package]]
 name = "drevo-py"
 version = "0.1.0"
-source = { git = "https://github.com/ice1x/drevo?subdirectory=drevo-py&tag=v0.0.109#7ac47f19b53d0b5f05fa70918f06eac751ed48f4" }
+source = { git = "https://github.com/ice1x/drevo?subdirectory=drevo-py&tag=v0.0.115#d78ccd03cdb822a4c869c02a1ad8e6e0fcecd3e3" }
 
 [[package]]
 name = "en-core-web-sm"
@@ -3615,7 +3615,7 @@ docs = [
     { name = "mkdocs-material", specifier = ">=9.5" },
     { name = "mkdocstrings", extras = ["python"], specifier = ">=0.27" },
 ]
-drevo = [{ name = "drevo-py", git = "https://github.com/ice1x/drevo?subdirectory=drevo-py&tag=v0.0.109" }]
+drevo = [{ name = "drevo-py", git = "https://github.com/ice1x/drevo?subdirectory=drevo-py&tag=v0.0.115" }]
 native = [{ name = "rhizodat-native", directory = "crates/rhizodat-py" }]
 
 [[package]]

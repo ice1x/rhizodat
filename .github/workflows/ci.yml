@@ -64,7 +64,7 @@ jobs:
       - if: matrix.toolchain == 'stable'
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
       # --all-features includes embedded drevo (rhizodat-drevo/embedded), built from the
-      # drevo release tag (v0.0.109).
+      # drevo release tag (v0.0.115).
       - run: cargo test --locked --all-features
       # Entities over one embedded drevo store only (a Rust tool with its own graph):
       # it builds, passes its tests, and pulls in no other store's client.

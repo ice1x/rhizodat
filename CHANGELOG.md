@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- drevo 0.0.115: the Rust engine and drevo-py (from `v0.0.109`) and the test
+  server image (from 0.0.90). The compose healthcheck asks `/ready`: since
+  0.0.111 `/health` answers while the server is still starting.
 - Recipes: CPU models on the test scenarios, as examples run by the test
   suite (#141): duplicate bugs (MiniLM + `similar`), bug priority (TF-IDF +
   logistic regression), telemetry anomalies (ClickHouse
