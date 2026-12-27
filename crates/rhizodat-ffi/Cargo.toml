@@ -1,0 +1,51 @@
+[package]
+name = "rhizodat-ffi"
+version = "0.3.0"
+description = "The C ABI of the rhizodat core (librhizodat_ffi), for Go and other C callers"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "rhizodat_ffi"
+# A static library for cgo (no runtime search path), a shared one for other callers,
+# and an rlib so the crate's own tests call the functions.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+# ClickHouse answers queries as Arrow IPC streams (the Arrow of iceberg-rust).
+arrow-array = "58"
+arrow-ipc = { version = "58", default-features = false, features = ["lz4", "zstd"] }
+arrow-schema = "58"
+rhizodat-clickhouse = { path = "../rhizodat-clickhouse" }
+rhizodat-core = { path = "../rhizodat-core", features = ["tokio"] }
+rhizodat-drevo = { path = "../rhizodat-drevo" }
+rhizodat-iceberg = { path = "../rhizodat-iceberg" }
+rhizodat-postgres = { path = "../rhizodat-postgres" }
+rhizodat-units = { path = "../rhizodat-units" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt"] }
+tokio-postgres = "0.7"
+uuid = "1"
+
+[dev-dependencies]
+rhizodat-testenv = { path = "../rhizodat-testenv" }
+# The header in include/rhizodat.h is generated from this crate; a test regenerates
+# it and fails when the checked-in copy is stale.
+cbindgen = { version = "0.29", default-features = false }
+serde_json = "1"
+
+[lints.rust]
+# The C ABI takes and returns raw pointers: unsafe is this crate's job, kept to the
+# boundary functions, each with its contract in a `# Safety` section.
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+doc_markdown = "allow"

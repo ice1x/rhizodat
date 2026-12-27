@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rhizodat-embed-local"
+version = "0.1.0.dev0"
+description = "CPU embedders for rhizodat: small sentence models run with ONNX Runtime, no PyTorch"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+authors = [{ name = "ice1x" }]
+dependencies = [
+    "rhizodat",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20,<1",  # 1.0 has a new API
+    "huggingface-hub>=0.26",
+    "numpy>=2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rhizodat_embed_local"]
+
+[tool.uv.sources]
+rhizodat = { workspace = true }

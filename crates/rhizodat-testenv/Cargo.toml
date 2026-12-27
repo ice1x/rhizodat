@@ -1,0 +1,12 @@
+[package]
+name = "rhizodat-testenv"
+version = "0.0.0"
+description = "Test support: the DSNs of the compose test services"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

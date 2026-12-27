@@ -1,0 +1,80 @@
+{
+  "description": "Branch global ids: dat:<dat_txn>:<store>, dat_txn in the canonical lowercase hyphenated form. parse returns null for anything not produced by gid_for, including other spellings of the same UUID.",
+  "gid_for": [
+    {
+      "dat_txn": "01920000-0000-7000-8000-000000000001",
+      "store": "pg",
+      "gid": "dat:01920000-0000-7000-8000-000000000001:pg"
+    },
+    {
+      "dat_txn": "01920000-0000-7000-8000-000000000001",
+      "store": "graph.main",
+      "gid": "dat:01920000-0000-7000-8000-000000000001:graph.main"
+    },
+    {
+      "dat_txn": "01920000-0000-7000-8000-000000000001",
+      "store": "lake-1",
+      "gid": "dat:01920000-0000-7000-8000-000000000001:lake-1"
+    }
+  ],
+  "parse": [
+    {
+      "gid": "dat:01920000-0000-7000-8000-000000000001:pg",
+      "result": {
+        "dat_txn": "01920000-0000-7000-8000-000000000001",
+        "store": "pg"
+      }
+    },
+    {
+      "gid": "dat:01920000-0000-7000-8000-000000000001:a:b",
+      "result": {
+        "dat_txn": "01920000-0000-7000-8000-000000000001",
+        "store": "a:b"
+      }
+    },
+    {
+      "gid": "dat:not-a-uuid:pg",
+      "result": null
+    },
+    {
+      "gid": "dat:01920000-0000-7000-8000-000000000001",
+      "result": null
+    },
+    {
+      "gid": "dat:01920000-0000-7000-8000-000000000001:",
+      "result": null
+    },
+    {
+      "gid": "pg:01920000-0000-7000-8000-000000000001",
+      "result": null
+    },
+    {
+      "gid": "",
+      "result": null
+    },
+    {
+      "gid": "DAT:01920000-0000-7000-8000-000000000001:pg",
+      "result": null
+    },
+    {
+      "gid": "dat:0199C82C-C000-7007-8000-00000000000A:pg",
+      "result": null
+    },
+    {
+      "gid": "dat:{01920000-0000-7000-8000-000000000001}:pg",
+      "result": null
+    },
+    {
+      "gid": "dat:01920000000070008000000000000001:pg",
+      "result": null
+    },
+    {
+      "gid": "dat:urn:uuid:01920000-0000-7000-8000-000000000001:pg",
+      "result": null
+    },
+    {
+      "gid": "dat:0192000-00000-7000-8000-000000000001:pg",
+      "result": null
+    }
+  ]
+}

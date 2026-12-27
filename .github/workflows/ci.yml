@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv lock --check
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+
+  docs:
+    # The documentation site builds with no broken link, anchor or API reference.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --group docs
+      - run: uv run --group docs mkdocs build --strict
+
+  rust:
+    # rhizodat-core: the same conformance vectors as the Python reference.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [stable, "1.94"]
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component clippy,rustfmt
+      - run: rustup default ${{ matrix.toolchain }}
+      - uses: Swatinem/rust-cache@v2
+      # The adapter crates' tests run against the compose PostgreSQL, drevo, ClickHouse and
+      # Iceberg REST catalog; the exported DSNs make a store that is down fail the run
+      # instead of skipping.
+      - name: Start PostgreSQL, drevo, ClickHouse and the Iceberg REST catalog
+        run: |
+          docker compose --profile clickhouse --profile iceberg up -d --wait postgres drevo clickhouse iceberg-rest
+          grep -E '^RHIZODAT_TEST_(PG_DSN|DREVO_BOLT|CLICKHOUSE_DSN|ICEBERG_REST_DSN)=' .env.test >> "$GITHUB_ENV"
+      - if: matrix.toolchain == 'stable'
+        run: cargo fmt --check
+      - if: matrix.toolchain == 'stable'
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      # --all-features includes embedded drevo (rhizodat-drevo/embedded), built from the
+      # drevo release tag (v0.0.115).
+      - run: cargo test --locked --all-features
+      # Entities over one embedded drevo store only (a Rust tool with its own graph):
+      # it builds, passes its tests, and pulls in no other store's client.
+      - if: matrix.toolchain == 'stable'
+        name: rhizodat-units with embedded drevo only
+        run: |
+          cargo clippy --locked -p rhizodat-units --all-targets --no-default-features --features drevo-embedded -- -D warnings
+          cargo test --locked -p rhizodat-units --no-default-features --features drevo-embedded
+          ! cargo tree --locked -p rhizodat-units --no-default-features --features drevo-embedded -e normal --prefix none \
+            | grep -E '^(neo4rs|tokio-postgres|clickhouse|iceberg|arrow|parquet|opendal|reqwest) '
+
+  go:
+    # The Go binding over the C ABI (crates/rhizodat-ffi), linked statically.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release -p rhizodat-ffi
+      # The stores for the store and commit tests; exporting the DSNs makes a store that
+      # is down fail the run. macOS runners have no Docker: those tests skip there.
+      - name: Start PostgreSQL, ClickHouse, drevo and the Iceberg REST catalog
+        if: runner.os == 'Linux'
+        run: |
+          docker compose --profile clickhouse --profile iceberg up -d --wait postgres clickhouse drevo iceberg-rest
+          grep -E '^RHIZODAT_TEST_(PG_DSN|CLICKHOUSE_DSN|DREVO_BOLT|ICEBERG_REST_DSN)=' .env.test >> "$GITHUB_ENV"
+      # The Python facade, for the test of a type both facades share.
+      - uses: astral-sh/setup-uv@v6
+        if: runner.os == 'Linux'
+      - if: runner.os == 'Linux'
+        run: uv sync --locked --no-dev --extra postgres
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+      - name: gofmt
+        working-directory: go
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - working-directory: go
+        run: go vet ./...
+      - working-directory: go
+        run: go test -race -count=1 ./...
+
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.12", "3.13", "3.14"]
+        include:
+          - os: macos-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      # The stores from compose.yaml. Exporting .env.test makes the DSNs explicit, so a
+      # store that is down fails the run instead of skipping its tests. macOS runners have
+      # no Docker: there the store-backed tests skip.
+      - name: Start the test stores
+        if: runner.os == 'Linux'
+        run: |
+          docker compose --profile clickhouse --profile iceberg --profile faults up -d --wait
+          grep -v '^#' .env.test >> "$GITHUB_ENV"
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  drevo-embedded:
+    # The full suite with every store and embedded drevo, where nothing may skip: a skip
+    # here means a test silently stopped running. drevo-py is not on PyPI yet: it is
+    # built from the pinned drevo release tag (Rust), cached by uv.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RHIZODAT_TEST_NO_SKIPS: "1"
+      # rhizodat-embed-local's models (210 MB from the Hugging Face Hub, pinned commits).
+      RHIZODAT_EMBED_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: hf-${{ hashFiles('plugins/rhizodat-embed-local/src/rhizodat_embed_local/__init__.py') }}
+      - name: Start the test stores
+        run: |
+          docker compose --profile clickhouse --profile iceberg --profile faults up -d --wait
+          grep -v '^#' .env.test >> "$GITHUB_ENV"
+      # native: the Rust core's Python module (crates/rhizodat-py), so its vectors run here.
+      - run: uv sync --locked --group drevo --group native
+      # Coverage of src/rhizodat with branches; below 92 % the job fails.
+      - run: uv run --group drevo --group native pytest --cov --cov-report=term-missing:skip-covered

@@ -1,0 +1,37 @@
+[package]
+name = "rhizodat-drevo"
+version = "0.0.0"
+description = "drevo for rhizodat-core: a two-phase graph store and the journal over Bolt (neo4rs)"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["bolt"]
+# drevo over Bolt (`drevo+bolt://`), through neo4rs.
+bolt = ["dep:neo4rs"]
+# drevo embedded in the process (`drevo:///path`, `drevo+mem://`): builds the
+# drevo engine from the release tag drevo-py uses (pyproject.toml): keep the two
+# on one tag, so a build has one drevo.
+embedded = ["dep:drevo", "tokio/rt"]
+
+[dependencies]
+async-trait = "0.1"
+rhizodat-core = { path = "../rhizodat-core", features = ["tokio"] }
+drevo = { git = "https://github.com/ice1x/drevo", tag = "v0.0.115", default-features = false, optional = true }
+# A release candidate (the 0.9 line is the one with Bolt 5 and typed errors); pinned exactly.
+neo4rs = { version = "=0.9.0-rc.10", optional = true }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync", "time"] }
+uuid = "1"
+
+[dev-dependencies]
+rhizodat-testenv = { path = "../rhizodat-testenv" }
+rhizodat-postgres = { path = "../rhizodat-postgres" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio-postgres = "0.7"
+
+[lints]
+workspace = true
